@@ -5,6 +5,7 @@ import type { LayerSet } from '@/api/types'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { resolutionLabel } from '@/lib/utils'
 import { mapActions } from '@/store/mapStore'
 
 import { ClimateChangeSummary } from './ClimateChangeSummary'
@@ -59,6 +60,7 @@ export function ScenariosCard({
                     onClick={() => sc && mapActions.setProjection(sc.id as `scenario:${string}`)}
                   >
                     {name}
+                    {sc?.resolution && ` · ${resolutionLabel(sc.resolution)}`}
                   </button>
                   {sc?.extrapolation ? (
                     <Badge variant={(sc.extrapolated_land_fraction ?? 0) > 0.25 ? 'warning' : 'secondary'}>

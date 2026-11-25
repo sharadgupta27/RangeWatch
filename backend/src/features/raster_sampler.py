@@ -87,6 +87,12 @@ class BioclimMetadata:
     # name → {path, source, citation, units, sha256, added}, e.g. "elevation" for the
     # elevational-shift metric of climate-change range assessments (`add-elevation`).
     auxiliary_layers: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # Regional high-resolution stacks built by windowed reads of native-resolution sources
+    # (CHELSA 30″, `bioclim_store add-hires --bbox`): resolution → {path, bbox, grid_bbox,
+    # cell_deg, sources, sha256, climate_layers, scenarios: {name: {path, sha256, sources,
+    # climate_layers, present_only}}}. The 30″ futures registered there are on exactly the
+    # present 30″ grid and land mask.
+    hires_regions: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     @property
     def predictor_bands(self) -> tuple[str, ...]:
@@ -114,9 +120,16 @@ class BioclimMetadata:
             self.family
         )
 
-    def unavailable_in_scenario(self, scenario: str, predictors: Sequence[str]) -> list[str]:
+    def unavailable_in_scenario(
+        self, scenario: str, predictors: Sequence[str], hires: str | None = None
+    ) -> list[str]:
         """Predictors that have no data for `scenario` (present-only climate layers). Stack
-        bands and static layers (soil, held constant) are always available."""
+        bands and static layers (soil, held constant) are always available. With `hires`, the
+        scenario's own high-resolution files are checked when it is registered at `hires`."""
+        hires_sc = self.hires_scenarios(hires).get(scenario) if hires else None
+        if hires_sc is not None:
+            layers = hires_sc.get("climate_layers") or {}
+            return [p for p in predictors if p in self.climate_layers and p not in layers]
         return [
             p
             for p in predictors
@@ -157,6 +170,7 @@ class BioclimMetadata:
             source_family=raw.get("source_family"),
             baseline_period=raw.get("baseline_period"),
             auxiliary_layers={k: dict(v) for k, v in raw.get("auxiliary_layers", {}).items()},
+            hires_regions={k: dict(v) for k, v in raw.get("hires_regions", {}).items()},
         )
 
     def to_json(self) -> dict[str, Any]:
@@ -182,7 +196,13 @@ class BioclimMetadata:
             "source_family": self.source_family,
             "baseline_period": self.baseline_period,
             "auxiliary_layers": self.auxiliary_layers,
+            "hires_regions": self.hires_regions,
         }
+
+    def hires_scenarios(self, resolution: str | None) -> dict[str, dict[str, Any]]:
+        """Futures registered at a high resolution (regional 30″ CHELSA): name → entry."""
+        region = self.hires_regions.get(resolution or "") or {}
+        return dict(region.get("scenarios") or {})
 
     def finest_hires(self) -> str | None:
         """Resolution code of the finest registered high-resolution stack, if any."""
@@ -258,6 +278,11 @@ class BioclimStack:
         if hires is not None:
             if hires not in meta.hires:
                 raise KeyError(f"No {hires} high-resolution stack registered for {version}")
+            if scenario is not None:
+                entry = meta.hires_scenarios(hires).get(scenario)
+                if entry is None:
+                    raise KeyError(f"Scenario {scenario!r} not registered at {hires} for {version}")
+                return cls(root / entry["path"], meta, scenario=scenario, root=root, hires=hires)
             return cls(root / meta.hires[hires], meta, root=root, hires=hires)
         if scenario is None:
             return cls(root / STACK_FILENAME, meta, root=root)
@@ -317,7 +342,12 @@ class BioclimStack:
         if name in self.metadata.climate_layers:
             entry = self.metadata.climate_layers[name]
             if self.scenario is not None:
-                rel = (entry.get("scenarios") or {}).get(self.scenario)
+                # A high-resolution future's own file first (regional 30″ CHELSA), else the
+                # version-grid future file (nearest-resampled onto this grid).
+                hires_sc = self.metadata.hires_scenarios(self.hires).get(self.scenario) or {}
+                rel = ((hires_sc.get("climate_layers") or {}).get(name) or {}).get("path") or (
+                    entry.get("scenarios") or {}
+                ).get(self.scenario)
                 if rel is None:
                     raise PresentOnlyPredictorError(name, self.scenario)
                 return self.root / rel
@@ -714,3 +744,26 @@ def open_aligned(path: Path, like: Path) -> Iterator[Any]:
             nodata=src.nodata,
         ) as vrt:
             yield vrt
+
+
+# Regional high-resolution stacks (CHELSA 30″ read over a bbox)
+# ---------------------------------------------------------------------------
+def hires_region_problem(
+    meta: BioclimMetadata, resolution: str | None, bbox: Sequence[float]
+) -> str | None:
+    """Why `bbox` (west, south, east, north) cannot use the version's `resolution` stack
+    because that stack is regional and does not cover it; None when it can (or when the
+    stack is global)."""
+    region = meta.hires_regions.get(resolution or "")
+    if not region:
+        return None
+    gw, gs, ge, gn = region.get("grid_bbox") or region["bbox"]
+    tol = float(region.get("cell_deg") or 0.0)
+    west, south, east, north = (float(v) for v in bbox)
+    if west >= gw - tol and south >= gs - tol and east <= ge + tol and north <= gn + tol:
+        return None
+    return (
+        f"The {resolution} stack of {meta.version} only covers [{gw:g}, {gs:g}, {ge:g}, {gn:g}] "
+        f"(a regional CHELSA stack); choose a region inside it, or build a stack covering "
+        "this one (bioclim_store add-hires --bbox on a new version)"
+    )

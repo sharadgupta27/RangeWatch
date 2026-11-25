@@ -7,6 +7,7 @@ from typing import Any
 
 from src.api.schemas import (
     ClimateVersionOut,
+    HiresRegionOut,
     JobOut,
     ModelSummary,
     ModelVersionDetail,
@@ -213,6 +214,15 @@ def climate_version_out(meta: BioclimMetadata, settings: Settings) -> ClimateVer
         baseline_period=meta.baseline,
         resolution=meta.resolution,
         hires_resolutions=list(meta.hires),
+        hires_regions=[
+            HiresRegionOut(
+                resolution=res,
+                bbox=list(r.get("grid_bbox") or r["bbox"]),
+                scenarios=list(meta.hires_scenarios(res)),
+                source=r.get("source"),
+            )
+            for res, r in meta.hires_regions.items()
+        ],
         scenarios=list(meta.scenarios),
         selected_predictors=list(meta.selected_predictors),
         predictors=predictors,

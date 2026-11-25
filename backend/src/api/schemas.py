@@ -227,6 +227,17 @@ class PredictorInfo(ApiModel):
     )
 
 
+class HiresRegionOut(ApiModel):
+    """A regional high-resolution stack (CHELSA 30″ read over a bbox) and its futures."""
+
+    resolution: str
+    bbox: list[float] = Field(description="[west, south, east, north] of the stack's grid")
+    scenarios: list[str] = Field(
+        default_factory=list, description="Futures registered on this regional grid"
+    )
+    source: str | None = None
+
+
 class ClimateVersionOut(ApiModel):
     """An installed climate data version a species can be trained on."""
 
@@ -237,6 +248,11 @@ class ClimateVersionOut(ApiModel):
     baseline_period: str | None = None
     resolution: str
     hires_resolutions: list[str] = Field(default_factory=list)
+    hires_regions: list[HiresRegionOut] = Field(
+        default_factory=list,
+        description="High-resolution stacks that cover only a region (study regions must lie "
+        "inside), with their futures; stacks not listed here are global",
+    )
     scenarios: list[str] = Field(default_factory=list)
     selected_predictors: list[str] = Field(
         description="Global VIF shortlist used by the automatic predictor choice"
@@ -1449,6 +1465,11 @@ class ScenarioLayer(ApiModel):
     )
     range_change: RangeChangeOut | None = Field(
         None, description="Present → scenario range-change metrics (null for legacy entries)"
+    )
+    resolution: str | None = Field(
+        None,
+        description="Grid of a regional high-resolution projection (e.g. 30s); null = the "
+        "version grid",
     )
 
 

@@ -147,11 +147,38 @@ the reason.
 - Global models stay at the version's base resolution. 2.5′ is recommended for production.
 - A global 30″ model means about 0.9 billion cells per raster, times five extrapolation
   diagnostics, times every scenario. That is not viable as a nightly-updated service.
-- Regional 30″ models currently have no scenario stacks at 30″, so their futures are projected
-  only on the base grid.
+- Regional 30″ models on WorldClim (or `build-chelsa --with-hires`) have no scenario stacks at 30″,
+  so their futures are projected on the base grid; regional CHELSA stacks do (note below).
 
 ### Still open
 
-- CHELSA CMIP6 futures at 30″ for regional models (the same builder on the hi-res grid; heavy).
+- ~~CHELSA CMIP6 futures at 30″ for regional models~~: done, see the note below.
 - Temporally matched predictors (annual CHELSA/TerraClimate series) for event-dated records.
 - Making CHELSA the deployment default: an explicit CLAUDE.md change, if ever wanted.
+
+### Note (2026-11-25): regional 30″ CHELSA, present and futures
+
+- **Decision.** A CHELSA version can carry one *regional* 30″ stack per resolution, built by
+  `add-hires --bbox` from CHELSA V2.1's native 30″ COGs, and CMIP6 futures on exactly that grid
+  (`add-scenario --resolution 30s`). A regional 30″ CHELSA model (U2) trains on it and projects
+  onto the 30″ futures inside its region, each future with its own MESS mask and diagnostic
+  consensus. This closes the "30″ futures" item above.
+- **No global download.** Files are read with rasterio over `/vsicurl/` (HTTP range requests
+  for the bbox window, row chunks); `--src-dir` reads local copies. A global 30″ CHELSA stack
+  stays out of scope (≈0.9 billion cells per band and scenario).
+- **Same meaning as the base stack.** BIO1–19 in WorldClim units (declared scale/offset, BIO3 as
+  a percentage), in the version's band order; the version's CHELSA-BIOCLIM+ layers get their own
+  30″ files. Climate values are on CHELSA's native grid, never resampled; the land mask is the
+  version's, nearest-resampled. Futures must align cell-for-cell with the present 30″ grid
+  (otherwise refused) and share its land mask. Missing future layers stay present-only.
+- **Guards.** Regional windowed stacks and 30″ futures are CHELSA-only; the existing
+  source-mixing refusals still apply. Study regions and high-resolution projections must lie
+  inside the regional stack (refused in the API and the pipeline with the stack's extent).
+- **Provenance.** `metadata.hires_regions[res]` records the requested and grid bbox, cell size,
+  bands, land-mask origin, each source URL with HTTP ETag/size (or local file name and size), and
+  the SHA-256 of every output file; the same per future. Remote source files are not hashed
+  (that would mean downloading them); the ETag is the source fingerprint.
+- **Limits.** One regional stack per version and resolution (versions are immutable; derive a
+  new version for another region). Soil layers at 30″ still come from the version grid unless
+  `add-soil --with-hires` builds them. The on-demand *High-resolution detail* projection of a
+  global model is present-climate only.
