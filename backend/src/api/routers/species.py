@@ -57,6 +57,7 @@ from src.features.raster_sampler import (
     RESOLUTION_DEG,
     BioclimMetadata,
     choose_crosscheck_version,
+    hires_region_problem,
 )
 from src.modeling.severity_index import SeverityConfig
 from src.orchestration.registry_ops import recompute_severity, update_native_range
@@ -298,8 +299,9 @@ def project_hires(
     assert mv is not None
     version = mv.metrics["reproducibility"]["bioclim_version_used"]
     meta_path = settings.bioclim_root / version / METADATA_FILENAME
-    resolution = BioclimMetadata.load(meta_path).finest_hires() if meta_path.exists() else None
-    if resolution is None:
+    meta = BioclimMetadata.load(meta_path) if meta_path.exists() else None
+    resolution = meta.finest_hires() if meta else None
+    if meta is None or resolution is None:
         raise HTTPException(
             status.HTTP_409_CONFLICT,
             f"No high-resolution stack registered for {version} (bioclim_store add-hires)",
@@ -309,6 +311,9 @@ def project_hires(
     south, north = max(south, -90.0), min(north, 90.0)
     if not (west < east and south < north):
         raise HTTPException(422, "bbox must be [west, south, east, north] inside the globe")
+    problem = hires_region_problem(meta, resolution, [west, south, east, north])
+    if problem:
+        raise HTTPException(422, problem)
     # The worker re-checks against the actual grid; this rejects oversize requests up front.
     cell = RESOLUTION_DEG.get(resolution)
     n_cells = round((east - west) / cell) * round((north - south) / cell) if cell else 0
@@ -527,6 +532,13 @@ def put_study_region(
                 f"No {body.resolution} high-resolution stack registered for "
                 f"{climate} (bioclim_store add-hires / build-chelsa --with-hires)",
             )
+        problem = (
+            hires_region_problem(meta, body.resolution, [west, south, east, north])
+            if meta and body.resolution
+            else None
+        )
+        if problem:
+            raise HTTPException(422, problem)
         res = body.resolution or (meta.resolution if meta else None)
         cell = RESOLUTION_DEG.get(res or "")
         n_cells = round((east - west) / cell) * round((north - south) / cell) if cell else 0

@@ -309,6 +309,7 @@ export function StudyRegionCard({
                     {(climate?.hires_resolutions ?? bioclim?.hires_resolutions ?? []).map((r) => (
                       <SelectItem key={r} value={r}>
                         {resolutionLabel(r)} high resolution
+                        {regionalStackNote(climate, r)}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -355,4 +356,12 @@ export function StudyRegionCard({
       </CardContent>
     </Card>
   )
+}
+
+/** Extent and futures of a regional high-resolution stack (e.g. 30″ CHELSA over a bbox). */
+function regionalStackNote(climate: ClimateVersionOut | undefined, resolution: string): string {
+  const region = climate?.hires_regions?.find((r) => r.resolution === resolution)
+  if (!region) return ''
+  const n = region.scenarios?.length ?? 0
+  return ` — region [${region.bbox.join(', ')}], ${n} future${n === 1 ? '' : 's'}`
 }

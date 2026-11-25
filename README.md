@@ -297,6 +297,11 @@ the nightly sweep. Every scenario gets its **own** MESS extrapolation mask
 (`extrapolation_<scenario>.tif`) and diagnostic consensus (`consensus_<scenario>.tif`); future
 climates leave the training range far more often, so the current-climate masks are never reused.
 
+A regional 30″ model on a CHELSA version (see below) is projected onto the futures registered
+on its regional 30″ grid (`add-scenario --resolution 30s`), each with its own 30″ MESS mask and
+consensus; those scenarios are marked `resolution: "30s"` in the API and as *30″* in the card.
+Futures registered only on the version grid are still projected there (coarser).
+
 ### High-resolution regions (30″)
 
 `add-hires` attaches a finer stack of the **same** source (WorldClim 30″) to a version; it is
@@ -308,6 +313,33 @@ projection map (`POST /api/species/{taxon_key}/hires`, at most `SDM_HIRES_MAX_CE
 (`*_hires_30s.tif`), drawn over the global layer with an outline and a **30″ detail** toggle. A
 new region replaces the previous one. The model is still the one trained at the version's
 resolution; only the projection is finer.
+
+**Regional 30″ CHELSA (present and futures).** A CHELSA version gets a 30″ stack for one region,
+read straight from CHELSA's native 30″ COGs, without a global download:
+
+```bash
+python -m src.features.bioclim_store add-hires --version chelsa_v1 --resolution 30s \
+    --bbox -10,35,30,60                     # west,south,east,north
+python -m src.features.bioclim_store add-scenario --version chelsa_v1 --resolution 30s \
+    --gcm MPI-ESM1-2-HR --ssp ssp370 --period 2041-2070
+```
+
+- Reads are windowed (rasterio over `/vsicurl/`, HTTP range requests for the bbox only);
+  `--src-dir` uses pre-downloaded files instead. `--max-cells` caps the stack (default 70 M
+  cells per band, about 80° × 60°).
+- The grid is CHELSA's own (values are not resampled), converted to WorldClim units like the
+  base stack. Bands follow the version's band order; each CHELSA-BIOCLIM+ layer of the version
+  gets its own 30″ file. The land mask is the version's, nearest-resampled.
+- Futures use exactly the present 30″ grid and land mask; a source file on another grid is
+  refused. Variables CHELSA has no future for stay present-only, as on the base grid.
+- Provenance is in `metadata.json` → `hires_regions.30s`: requested bbox, grid bbox, cell size,
+  every source URL with its HTTP ETag/size (or local file), and the SHA-256 of every output.
+- Sources are never mixed: `--bbox` and `--resolution 30s` futures are CHELSA-only, CHELSA
+  futures need a CHELSA version, and WorldClim futures are refused on CHELSA versions.
+  WorldClim `add-hires` is unchanged.
+- The stack covers only its bbox: study regions and *High-resolution detail* requests outside
+  it are refused with the stack's extent (`GET /api/bioclim/versions` → `hires_regions`). One
+  regional stack per resolution and version; for another region, derive a new version.
 
 ### Soil predictors (SoilGrids 2.0)
 
@@ -385,8 +417,10 @@ present-only variables:
 - never has missing future layers filled with present values.
 
 **Resolution.** 30″ (about 1 km) is the finest either source offers. Use it through a regional
-study region (`build-chelsa --with-hires` gives CHELSA its own 30″ grid). Global models stay at
-the version's base grid; 2.5′ is recommended for production.
+study region (`build-chelsa --with-hires` gives CHELSA a 30″ grid resampled onto WorldClim's;
+`add-hires --bbox` reads CHELSA's native 30″ over a region, with 30″ futures). A regional 30″
+CHELSA model trains, projects and projects its futures at 30″ inside the region. Global models
+stay at the version's base grid; 2.5′ is recommended for production.
 
 Design and data facts are in [ADR 0003](docs/adr/0003-chelsa-and-soil-predictors.md).
 

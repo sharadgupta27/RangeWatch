@@ -120,6 +120,7 @@ from src.features.raster_sampler import (
     BioclimMetadata,
     BioclimStack,
     choose_crosscheck_version,
+    hires_region_problem,
     sample_bias_layer,
     sample_raster_file,
     static_layer_lineage,
@@ -930,6 +931,9 @@ class SpeciesPipeline:
                 f"The study region asks for {resolution}, but climate data {version} has no "
                 f"{resolution} stack (have: {', '.join(base.metadata.hires) or 'none'})"
             )
+        problem = hires_region_problem(base.metadata, resolution, region["bbox"])
+        if problem:
+            raise ValueError(problem)
         stack = (
             BioclimStack.open_version(self.settings.bioclim_root, version, hires=resolution)
             if resolution
@@ -2144,6 +2148,10 @@ class SpeciesPipeline:
         artifacts["scenarios"].update(
             self._gcm_ensembles(artifacts["scenarios"], (proj.suitability, result.threshold), vdir)
         )
+        if getattr(stack, "hires_resolution", None):
+            # Regional high-resolution model: its futures are on the same (e.g. 30″) grid.
+            for entry in artifacts["scenarios"].values():
+                entry["resolution"] = stack.hires_resolution  # type: ignore[attr-defined]
         refreshed = self.repo.get_species(taxon_key)
         assert refreshed is not None
         reproducibility = {
@@ -2372,11 +2380,12 @@ class SpeciesPipeline:
         self, stack: BioclimStack, region: dict[str, Any] | None, predictors: list[str]
     ) -> tuple[dict[str, BioclimStack], dict[str, str]]:
         """Scenario stacks on the training grid (regional models: the same box; regional
-        high-resolution models have no scenario stacks at that resolution), and the
-        scenarios the model cannot be projected onto, with the reason (present-only
-        predictors such as relative humidity or wind)."""
-        if getattr(stack, "hires_resolution", None):
-            return {}, {}
+        high-resolution models: the futures registered at that resolution, e.g. regional 30″
+        CHELSA), and the scenarios the model cannot be projected onto, with the reason
+        (present-only predictors such as relative humidity or wind)."""
+        hires = getattr(stack, "hires_resolution", None)
+        if hires:
+            return self._hires_scenario_stacks(stack.version, hires, region, predictors)
         out, unavailable = {}, {}
         for name in stack.metadata.scenarios:
             missing = stack.metadata.unavailable_in_scenario(name, predictors)
@@ -2384,6 +2393,32 @@ class SpeciesPipeline:
                 unavailable[name] = scenario_unavailable_reason(missing)
                 continue
             sc = BioclimStack.open_version(self.settings.bioclim_root, stack.version, name)
+            out[name] = sc.subset(tuple(region["bbox"])) if region else sc
+        return out, unavailable
+
+    def _hires_scenario_stacks(
+        self,
+        version: str,
+        resolution: str,
+        region: dict[str, Any] | None,
+        predictors: list[str],
+        names: list[str] | None = None,
+    ) -> tuple[dict[str, BioclimStack], dict[str, str]]:
+        """Futures registered at `resolution` (regional 30″ CHELSA), cut to the study region,
+        and those the model cannot use (present-only predictors), with the reason."""
+        meta = BioclimMetadata.load(self.settings.bioclim_root / version / METADATA_FILENAME)
+        out: dict[str, BioclimStack] = {}
+        unavailable: dict[str, str] = {}
+        for name in meta.hires_scenarios(resolution):
+            if names is not None and name not in names:
+                continue
+            missing = meta.unavailable_in_scenario(name, predictors, hires=resolution)
+            if missing:
+                unavailable[name] = scenario_unavailable_reason(missing)
+                continue
+            sc = BioclimStack.open_version(
+                self.settings.bioclim_root, version, name, hires=resolution
+            )
             out[name] = sc.subset(tuple(region["bbox"])) if region else sc
         return out, unavailable
 
@@ -2733,9 +2768,14 @@ class SpeciesPipeline:
         version = mv.metrics["reproducibility"]["bioclim_version_used"]
         stack = BioclimStack.open_version(self.settings.bioclim_root, version)
         existing: dict[str, Any] = dict(mv.artifacts.get("scenarios", {}))
+        region = (mv.metrics.get("reproducibility") or {}).get("study_region")
+        # Regional high-resolution models use the futures registered at their resolution
+        # (regional 30″ CHELSA); other futures are projected on the version grid as before.
+        hires = (region or {}).get("resolution")
+        hires_names = set(stack.metadata.hires_scenarios(hires)) if hires else set()
         todo = [
             n
-            for n in stack.metadata.scenarios
+            for n in dict.fromkeys([*stack.metadata.scenarios, *sorted(hires_names)])
             # legacy entries (plain suitability path) lack the paired extrapolation mask
             if not only_missing or not isinstance(existing.get(n), dict)
         ]
@@ -2748,7 +2788,9 @@ class SpeciesPipeline:
         saved = elapid.load_object(str(self.artifacts.local_path(mv.artifacts["model"])))
         unavailable = dict(mv.artifacts.get("scenarios_unavailable") or {})
         for name in list(todo):
-            missing = stack.metadata.unavailable_in_scenario(name, saved["predictors"])
+            missing = stack.metadata.unavailable_in_scenario(
+                name, saved["predictors"], hires=hires if name in hires_names else None
+            )
             if missing:
                 unavailable[name] = scenario_unavailable_reason(missing)
                 todo.remove(name)
@@ -2761,23 +2803,30 @@ class SpeciesPipeline:
         vdir = self.artifacts.local_path(
             str(self.artifacts.version_dir(taxon_key, mv.model_version))
         )
-        region = (mv.metrics.get("reproducibility") or {}).get("study_region")
         current = (
             self.artifacts.local_path(mv.artifacts["suitability"]),
             float(mv.metrics.get("threshold", 0.0)),
         )
         for i, name in enumerate(todo):
             self.progress("scenarios", i / len(todo), f"Projecting v{mv.model_version} onto {name}")
-            sc_stack = BioclimStack.open_version(self.settings.bioclim_root, version, name)
+            on_hires = name in hires_names
+            sc_stack = BioclimStack.open_version(
+                self.settings.bioclim_root, version, name, hires=hires if on_hires else None
+            )
             if region:
                 sc_stack = sc_stack.subset(tuple(region["bbox"]))
             existing[name] = self._scenario_artifacts(
                 self.step("scenario_raster", project_scenario, model, sc_stack, vdir, name),
                 current,
             )
+            if on_hires:
+                existing[name]["resolution"] = hires
         # Ensembles are rebuilt whenever a member changes (stale ones are dropped first).
         existing = {k: v for k, v in existing.items() if not k.startswith(GCM_ENSEMBLE_PREFIX)}
         ensembles = self._gcm_ensembles(existing, current, vdir)
+        for entry in ensembles.values():
+            if hires and set(entry["gcm_ensemble"].get("gcms") or []) <= hires_names:
+                entry["resolution"] = hires
         existing.update(ensembles)
         self.repo.update_model_artifacts(
             taxon_key,
@@ -2822,9 +2871,11 @@ class SpeciesPipeline:
         resolution = self.hires_resolution(version)
         if resolution is None:
             raise ValueError(f"No high-resolution stack registered for {version}")
-        stack = BioclimStack.open_version(
-            self.settings.bioclim_root, version, hires=resolution
-        ).subset(bbox)
+        stack = BioclimStack.open_version(self.settings.bioclim_root, version, hires=resolution)
+        problem = hires_region_problem(stack.metadata, resolution, bbox)
+        if problem:
+            raise ValueError(problem)
+        stack = stack.subset(bbox)
         n_cells = stack.width * stack.height
         if n_cells == 0:
             raise ValueError("The region does not overlap the climate grid")

@@ -10,6 +10,10 @@ predictor shortlist. Species runs only ever *read* this layer (via raster_sample
     python -m src.features.bioclim_store add-hires --version bioclim_v1 --resolution 30s
     python -m src.features.bioclim_store build-chelsa --version chelsa_v1 --match bioclim_v1
     python -m src.features.bioclim_store add-soil --from bioclim_v2 --version bioclim_v3_soil
+    python -m src.features.bioclim_store add-hires --version chelsa_v1 --resolution 30s \
+        --bbox -10,35,30,60
+    python -m src.features.bioclim_store add-scenario --version chelsa_v1 --resolution 30s \
+        --gcm MPI-ESM1-2-HR --ssp ssp370 --period 2041-2070
 
 `add-hires` attaches a finer WorldClim stack to an existing version (regional high-resolution
 projection of that version's models). `build-chelsa` builds an independent CHELSA v2.1 stack
@@ -17,6 +21,10 @@ in WorldClim units on the grid and land mask of `--match`, used by the climate-d
 cross-check (SDM_CROSSCHECK_BIOCLIM_VERSION). `add-soil` derives a new version whose
 predictors are the climate bands plus SoilGrids 2.0 topsoil properties (static layers, see
 raster_sampler), with the VIF screen re-run over both.
+
+On a CHELSA version, `add-hires --bbox` builds a *regional* stack at CHELSA's native 30″ by
+windowed reads of the CHELSA COGs (rasterio over /vsicurl/; nothing global is downloaded), and
+`add-scenario --resolution 30s` adds CMIP6 futures on exactly that regional grid.
 """
 
 from __future__ import annotations
@@ -53,6 +61,7 @@ from src.features.collinearity import select_low_collinearity
 from src.features.raster_sampler import (
     BIAS_LAYER_TRANSFORMS,
     METADATA_FILENAME,
+    RESOLUTION_DEG,
     STACK_FILENAME,
     BioclimMetadata,
     BioclimStack,
@@ -292,6 +301,7 @@ def add_scenario(
     bioclim_root: Path,
     source: str | None = None,
     src_dir: Path | None = None,
+    resolution: str | None = None,
 ) -> str:
     """Register a CMIP6 future stack (same grid) for the 'what-if' scenario toggle, from the
     version's own climate source: WorldClim CMIP6 for WorldClim versions, CHELSA CMIP6 for
@@ -310,6 +320,15 @@ def add_scenario(
         raise ValueError(
             f"{version} is a CHELSA version; its scenarios must come from CHELSA too "
             "(got worldclim)"
+        )
+    if resolution is not None and resolution != meta.resolution:
+        if source != "chelsa":
+            raise ValueError(
+                f"{resolution} futures are built from CHELSA only (windowed reads of its native "
+                f"30″ files on a regional grid); {version} is a {family} version"
+            )
+        return add_chelsa_hires_scenario(
+            version, gcm, ssp, period, resolution, bioclim_root, src_dir
         )
     if source == "chelsa":
         return add_chelsa_scenario(version, gcm, ssp, period, bioclim_root, src_dir)
@@ -354,12 +373,26 @@ def install_local_stack(
 
 
 def add_hires(
-    version: str, resolution: str, bioclim_root: Path, src_tif: Path | None = None
+    version: str,
+    resolution: str,
+    bioclim_root: Path,
+    src_tif: Path | None = None,
+    bbox: tuple[float, float, float, float] | None = None,
+    src_dir: Path | None = None,
+    max_cells: int | None = None,
 ) -> str:
-    """Attach a finer stack of the *same* source (WorldClim) to an existing version, so its
-    models can be projected at high resolution over a region without retraining."""
+    """Attach a finer stack of the *same* source to an existing version, so its models can be
+    projected at high resolution over a region without retraining: WorldClim (global
+    download) for WorldClim versions or, with `bbox`, a regional stack of a CHELSA version
+    read from CHELSA's native 30″ files (see `add_chelsa_hires`)."""
     root = bioclim_root / version
     meta = BioclimMetadata.load(root / METADATA_FILENAME)
+    if bbox is not None or (src_tif is None and meta.family == "chelsa"):
+        if src_tif is not None:
+            raise ValueError("--bbox builds the stack from CHELSA itself; drop --src")
+        return add_chelsa_hires(
+            version, resolution, bioclim_root, bbox, src_dir=src_dir, max_cells=max_cells
+        )
     if resolution not in RESOLUTIONS:
         raise ValueError(f"resolution must be one of {RESOLUTIONS}")
     if meta.resolution in RESOLUTIONS and RESOLUTIONS.index(resolution) <= RESOLUTIONS.index(
@@ -1093,6 +1126,435 @@ def _resample_chelsa_band(
             )
 
 
+# ---------------------------------------------------------------------------
+# Regional 30″ CHELSA stacks (present + CMIP6 futures) by windowed reads
+# ---------------------------------------------------------------------------
+# Largest regional stack `add-hires --bbox` builds (cells per band) unless --max-cells says
+# otherwise: about 80° × 60° at 30″. Regional models are further limited by
+# SDM_HIRES_MAX_CELLS; a larger stack can serve several study regions.
+CHELSA_HIRES_MAX_CELLS = 70_000_000
+# Rows per windowed read (bounded memory whatever the region size).
+_HIRES_CHUNK_ROWS = 1024
+# GDAL configuration for reading COGs over HTTP: no directory listing, range requests only.
+_VSICURL_ENV = {
+    "GDAL_DISABLE_READDIR_ON_OPEN": "EMPTY_DIR",
+    "CPL_VSIL_CURL_ALLOWED_EXTENSIONS": ".tif",
+    "GDAL_HTTP_MAX_RETRY": "3",
+    "GDAL_HTTP_RETRY_DELAY": "2",
+}
+
+
+def _vsicurl(url: str) -> str:
+    """The path rasterio opens for a remote COG (HTTP range reads of a window, no download)."""
+    return f"/vsicurl/{url}"
+
+
+def _remote_head(url: str) -> dict[str, Any] | None:
+    """Provenance of a remote file (ETag, size, last modified); None when it does not exist."""
+    r = requests.head(url, timeout=60, allow_redirects=True)
+    if r.status_code == 404:
+        return None
+    r.raise_for_status()
+    size = r.headers.get("Content-Length")
+    return {
+        "etag": r.headers.get("ETag"),
+        "content_length": int(size) if size else None,
+        "last_modified": r.headers.get("Last-Modified"),
+    }
+
+
+def _chelsa_source(url: str, fname: str, src_dir: Path | None) -> tuple[str, dict] | None:
+    """(path rasterio opens, provenance) of a CHELSA file: a local copy in `src_dir`, else the
+    remote COG over /vsicurl/. None when the file does not exist."""
+    if src_dir is not None:
+        path = src_dir / fname
+        if not path.exists():
+            return None
+        return str(path), {"url": url, "local_file": fname, "size": path.stat().st_size}
+    head = _remote_head(url)
+    if head is None:
+        return None
+    return _vsicurl(url), {"url": url, **head}
+
+
+def _require_source(url: str, fname: str, src_dir: Path | None) -> tuple[str, dict]:
+    found = _chelsa_source(url, fname, src_dir)
+    if found is None:
+        raise FileNotFoundError(f"{fname} not found ({src_dir or url})")
+    return found
+
+
+def _source_window(src: Any, bbox: tuple[float, float, float, float]) -> Window:
+    """Window of whole source cells covering `bbox` (west, south, east, north), clipped to
+    the file."""
+    west, south, east, north = bbox
+    t = src.transform
+    eps = 1e-6
+    col0 = max(int(np.floor((west - t.c) / t.a + eps)), 0)
+    col1 = min(int(np.ceil((east - t.c) / t.a - eps)), src.width)
+    row0 = max(int(np.floor((north - t.f) / t.e + eps)), 0)
+    row1 = min(int(np.ceil((south - t.f) / t.e - eps)), src.height)
+    if col1 <= col0 or row1 <= row0:
+        raise ValueError(f"bbox {list(bbox)} does not overlap the CHELSA grid")
+    return Window(col0, row0, col1 - col0, row1 - row0)
+
+
+def _aligned_window(src: Any, transform: Any, width: int, height: int) -> Window:
+    """Window of `src` that is exactly the target grid (same cell size, whole-cell offset).
+    ValueError when the grids differ, so sources are never silently resampled."""
+    t = src.transform
+    if not (np.isclose(t.a, transform.a, rtol=1e-6) and np.isclose(t.e, transform.e, rtol=1e-6)):
+        raise ValueError(f"{src.name} has {src.res} cells, not the regional grid's")
+    col = (transform.c - t.c) / t.a
+    row = (transform.f - t.f) / t.e
+    if abs(col - round(col)) > 1e-3 or abs(row - round(row)) > 1e-3:
+        raise ValueError(f"{src.name} is not aligned with the regional grid")
+    col, row = int(round(col)), int(round(row))
+    if col < 0 or row < 0 or col + width > src.width or row + height > src.height:
+        raise ValueError(f"{src.name} does not cover the regional grid")
+    return Window(col, row, width, height)
+
+
+def _regional_profile(transform: Any, width: int, height: int, count: int) -> dict[str, Any]:
+    return {
+        "driver": "GTiff",
+        "width": width,
+        "height": height,
+        "count": count,
+        "dtype": "float32",
+        "crs": "EPSG:4326",
+        "transform": transform,
+        "nodata": _NODATA,
+        "tiled": True,
+        "blockxsize": 256,
+        "blockysize": 256,
+        "compress": "deflate",
+        "BIGTIFF": "IF_SAFER",
+    }
+
+
+def _read_chelsa_rows(src: Any, var: str, win: Window, row: int, n: int) -> np.ndarray:
+    """Rows [row, row + n) of `win` in WorldClim units (declared scale/offset, BIO3 as a
+    percentage), NaN where the source has no data."""
+    raw = src.read(1, window=Window(win.col_off, win.row_off + row, win.width, n))
+    raw = raw.astype("float32")
+    bad = ~np.isfinite(raw)
+    if src.nodata is not None:
+        bad |= raw == src.nodata
+    vals = (raw * src.scales[0] + src.offsets[0]) * CHELSA_TO_WORLDCLIM_FACTOR.get(var, 1.0)
+    vals[bad] = np.nan
+    return vals
+
+
+def _write_regional(
+    sources: list[tuple[str, str, Window]],
+    mask: np.ndarray,
+    transform: Any,
+    out: Path,
+    tmp: Path,
+) -> None:
+    """(variable, rasterio path, window) sources → one COG with a band per source, in order,
+    read in row chunks and masked to the land cells of `mask` (True = land)."""
+    h, w = mask.shape
+    tmp_tif = tmp / f"{out.stem}.tif"
+    with rasterio.open(tmp_tif, "w", **_regional_profile(transform, w, h, len(sources))) as dst:
+        for i, (var, path, win) in enumerate(sources, start=1):
+            with rasterio.open(path) as src:
+                for row in range(0, h, _HIRES_CHUNK_ROWS):
+                    n = min(_HIRES_CHUNK_ROWS, h - row)
+                    vals = _read_chelsa_rows(src, var, win, row, n)
+                    vals[~mask[row : row + n]] = np.nan
+                    dst.write(
+                        np.where(np.isnan(vals), _NODATA, vals).astype("float32"),
+                        i,
+                        window=Window(0, row, w, n),
+                    )
+            dst.set_band_description(i, var)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    rio_copy(tmp_tif, out, driver="COG", **COG_OPTIONS)
+    tmp_tif.unlink(missing_ok=True)
+
+
+def _base_land_mask(
+    root: Path, meta: BioclimMetadata, transform: Any, w: int, h: int
+) -> np.ndarray:
+    """The version's land mask (its BIO1 cells with data, nearest-resampled) on a finer grid.
+    CHELSA also covers the oceans; this keeps the version's coastline at 30″."""
+    land = np.full((h, w), np.nan, dtype="float32")
+    with rasterio.open(root / STACK_FILENAME) as src:
+        reproject(
+            source=rasterio.band(src, meta.bands.index("bio1") + 1),
+            destination=land,
+            src_transform=src.transform,
+            src_crs=src.crs,
+            src_nodata=src.nodata,
+            dst_transform=transform,
+            dst_crs=src.crs,
+            dst_nodata=np.nan,
+            resampling=Resampling.nearest,
+        )
+    return np.isfinite(land)
+
+
+def _write_all(
+    jobs: list[tuple[Path, list[tuple[str, str, Window]]]], mask: np.ndarray, transform: Any
+) -> None:
+    """Write every (output, sources) job; on any failure remove the files already written."""
+    done: list[Path] = []
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            for out, sources in jobs:
+                done.append(out)
+                _write_regional(sources, mask, transform, out, Path(tmp))
+    except BaseException:
+        for path in done:
+            path.unlink(missing_ok=True)
+        raise
+
+
+def add_chelsa_hires(
+    version: str,
+    resolution: str,
+    bioclim_root: Path,
+    bbox: tuple[float, float, float, float] | None,
+    src_dir: Path | None = None,
+    max_cells: int | None = None,
+) -> str:
+    """Regional high-resolution stack of a CHELSA version, read from CHELSA V2.1's native 30″
+    COGs over `bbox` (west, south, east, north) only.
+
+    * Bands are the version's own, in its order (BIO1–19 in WorldClim units, as the base
+      stack); every CHELSA-BIOCLIM+ climate layer of the version gets its own regional file.
+    * The grid is CHELSA's native grid (climate values are not resampled); the land mask is
+      the version's, nearest-resampled, so models see the same coastline at both resolutions.
+    * Sources are read with rasterio over /vsicurl/ (HTTP range requests for the window) or
+      from `src_dir`. Their URLs and HTTP ETag / size, the bbox, the grid and every output
+      SHA-256 are recorded in `metadata.hires_regions[resolution]`.
+    """
+    root = bioclim_root / version
+    meta = BioclimMetadata.load(root / METADATA_FILENAME)
+    if meta.family != "chelsa":
+        raise ValueError(
+            f"Regional windowed stacks (--bbox) are read from CHELSA; {version} is a "
+            f"{meta.family} version (its high-resolution stack must come from its own source)"
+        )
+    if bbox is None:
+        raise ValueError(
+            f"{version} is a CHELSA version: pass --bbox west,south,east,north for a regional "
+            "30″ stack (a global 30″ CHELSA stack is ~0.9 billion cells per band)"
+        )
+    west, south, east, north = (float(v) for v in bbox)
+    if not (-180 <= west < east <= 180 and -90 <= south < north <= 90):
+        raise ValueError("bbox must be west,south,east,north inside the globe")
+    if resolution not in RESOLUTIONS:
+        raise ValueError(f"resolution must be one of {RESOLUTIONS}")
+    if resolution in meta.hires:
+        raise FileExistsError(
+            f"{version} already has a {resolution} stack — versions are immutable; derive a "
+            "new version for another region"
+        )
+    unknown = [b for b in meta.bands if b not in BIOCLIM_BANDS]
+    if unknown:
+        raise ValueError(f"{version} has bands CHELSA does not provide: {unknown}")
+    sources = {
+        var: _require_source(
+            f"{CHELSA_BASE}/{chelsa_present_file(var)}", chelsa_present_file(var), src_dir
+        )
+        for var in (*meta.bands, *meta.climate_layers)
+    }
+    with rasterio.open(root / STACK_FILENAME) as base:
+        base_cell = abs(base.transform.a)
+    with rasterio.Env(**_VSICURL_ENV):
+        with rasterio.open(sources[meta.bands[0]][0]) as first:
+            win = _source_window(first, (west, south, east, north))
+            transform = rasterio.windows.transform(win, first.transform)
+            cell = abs(first.transform.a)
+        w, h = int(win.width), int(win.height)
+        if cell >= base_cell - 1e-12:
+            raise ValueError(
+                f"CHELSA cells ({cell:.6f}°) are not finer than {version}'s ({base_cell:.6f}°)"
+            )
+        expected = RESOLUTION_DEG.get(resolution)
+        if expected and not np.isclose(cell, expected, rtol=0.01):
+            log.warning("CHELSA cell size %.6f° differs from the nominal %s", cell, resolution)
+        limit = max_cells or CHELSA_HIRES_MAX_CELLS
+        if w * h > limit:
+            raise ValueError(
+                f"bbox has {w * h:,} cells at {resolution} (max {limit:,}); choose a smaller "
+                "region or raise --max-cells"
+            )
+        windows: dict[str, Window] = {}
+        for var, (path, _) in sources.items():
+            with rasterio.open(path) as src:
+                windows[var] = _aligned_window(src, transform, w, h)
+        mask = _base_land_mask(root, meta, transform, w, h)
+        if not mask.any():
+            raise ValueError(f"bbox {list(bbox)} holds no land cells of {version}")
+        rel = f"hires/bioclim_{resolution}.tif"
+        layer_rels = {v: f"climate_layers/hires_{resolution}/{v}.tif" for v in meta.climate_layers}
+        log.info("Reading a %dx%d CHELSA %s window for %s", w, h, resolution, version)
+        _write_all(
+            [
+                (root / rel, [(b, sources[b][0], windows[b]) for b in meta.bands]),
+                *(
+                    (root / lrel, [(v, sources[v][0], windows[v])])
+                    for v, lrel in layer_rels.items()
+                ),
+            ],
+            mask,
+            transform,
+        )
+    layers = {k: dict(v) for k, v in meta.climate_layers.items()}
+    for var, lrel in layer_rels.items():
+        layers[var]["hires"] = {**(layers[var].get("hires") or {}), resolution: lrel}
+    t = transform
+    region = {
+        "path": rel,
+        "resolution": resolution,
+        "bbox": [west, south, east, north],
+        "grid_bbox": [float(t.c), float(t.f + h * t.e), float(t.c + w * t.a), float(t.f)],
+        "cell_deg": cell,
+        "width": w,
+        "height": h,
+        "n_land_cells": int(mask.sum()),
+        "bands": list(meta.bands),
+        "source": f"CHELSA V2.1 1981–2010 native {resolution} ({CHELSA_BASE}), windowed read, "
+        "converted to WorldClim units",
+        "land_mask": f"{version} base-grid land mask, nearest-resampled",
+        "sources": {var: info for var, (_, info) in sources.items()},
+        "sha256": sha256_file(root / rel),
+        "climate_layers": {
+            v: {"path": lrel, "sha256": sha256_file(root / lrel)} for v, lrel in layer_rels.items()
+        },
+        "scenarios": {},
+        "created": datetime.now(UTC).isoformat(),
+    }
+    write_metadata(
+        root,
+        BioclimMetadata(
+            **{
+                **meta.__dict__,
+                "hires": {**meta.hires, resolution: rel},
+                "climate_layers": layers,
+                "hires_regions": {**meta.hires_regions, resolution: region},
+            }
+        ),
+    )
+    log.info(
+        "Registered regional %s CHELSA stack for %s: %s", resolution, version, region["grid_bbox"]
+    )
+    return rel
+
+
+def add_chelsa_hires_scenario(
+    version: str,
+    gcm: str,
+    ssp: str,
+    period: str,
+    resolution: str,
+    bioclim_root: Path,
+    src_dir: Path | None = None,
+) -> str:
+    """CHELSA V2.1 CMIP6 future on a CHELSA version's regional high-resolution grid (built by
+    `add_chelsa_hires`): BIO1–19 plus every climate layer CHELSA publishes for that future,
+    read from the native 30″ files over exactly that grid and masked to the same land cells.
+    Layers without a future file stay present-only for it (reported, never filled in)."""
+    if gcm not in CHELSA_GCMS:
+        raise ValueError(f"CHELSA CMIP6 GCMs: {', '.join(CHELSA_GCMS)}")
+    if ssp not in CHELSA_SSPS:
+        raise ValueError(f"CHELSA CMIP6 SSPs: {', '.join(CHELSA_SSPS)}")
+    if period not in CHELSA_FUTURE_PERIODS:
+        raise ValueError(f"CHELSA CMIP6 periods: {', '.join(CHELSA_FUTURE_PERIODS)}")
+    root = bioclim_root / version
+    meta = BioclimMetadata.load(root / METADATA_FILENAME)
+    if meta.family != "chelsa":
+        raise ValueError(
+            f"CHELSA futures need a CHELSA version; {version} is a {meta.family} version"
+        )
+    region = meta.hires_regions.get(resolution)
+    if region is None:
+        raise ValueError(
+            f"{version} has no regional {resolution} CHELSA stack; run add-hires --bbox first "
+            "(30″ futures use exactly that grid and land mask)"
+        )
+    name = f"{gcm}_{ssp}_{period}"
+    if name in (region.get("scenarios") or {}):
+        raise FileExistsError(f"{name} is already registered at {resolution} for {version}")
+    with rasterio.open(root / region["path"]) as present:
+        transform, w, h = present.transform, present.width, present.height
+        first = present.read(1)
+        mask = np.isfinite(first) & (first != present.nodata)
+
+    def source(var: str) -> tuple[str, dict] | None:
+        fname = chelsa_future_file(var, gcm, ssp, period)
+        return _chelsa_source(chelsa_future_url(var, gcm, ssp, period), fname, src_dir)
+
+    bio: dict[str, tuple[str, dict]] = {}
+    for band in meta.bands:
+        found = source(band)
+        if found is None:
+            raise FileNotFoundError(
+                f"{chelsa_future_file(band, gcm, ssp, period)} not found "
+                f"({src_dir or chelsa_future_url(band, gcm, ssp, period)})"
+            )
+        bio[band] = found
+    layer_sources = {v: s for v in meta.climate_layers if (s := source(v)) is not None}
+    present_only = [v for v in meta.climate_layers if v not in layer_sources]
+    rel = f"scenarios/hires_{resolution}/{name}.tif"
+    layer_rels = {v: f"scenarios/hires_{resolution}/{name}/{v}.tif" for v in layer_sources}
+    with rasterio.Env(**_VSICURL_ENV):
+        windows: dict[str, Window] = {}
+        for var, (path, _) in {**bio, **layer_sources}.items():
+            with rasterio.open(path) as src:
+                windows[var] = _aligned_window(src, transform, w, h)
+        _write_all(
+            [
+                (root / rel, [(b, bio[b][0], windows[b]) for b in meta.bands]),
+                *(
+                    (root / lrel, [(v, layer_sources[v][0], windows[v])])
+                    for v, lrel in layer_rels.items()
+                ),
+            ],
+            mask,
+            transform,
+        )
+    entry = {
+        "path": rel,
+        "gcm": gcm,
+        "ssp": ssp,
+        "period": period,
+        "sources": {var: info for var, (_, info) in {**bio, **layer_sources}.items()},
+        "sha256": sha256_file(root / rel),
+        "climate_layers": {
+            v: {"path": lrel, "sha256": sha256_file(root / lrel)} for v, lrel in layer_rels.items()
+        },
+        "present_only": present_only,
+        "created": datetime.now(UTC).isoformat(),
+    }
+    region = {**region, "scenarios": {**(region.get("scenarios") or {}), name: entry}}
+    write_metadata(
+        root,
+        BioclimMetadata(
+            **{**meta.__dict__, "hires_regions": {**meta.hires_regions, resolution: region}}
+        ),
+    )
+    if present_only:
+        log.warning(
+            "%s at %s: no CHELSA future data for %s — present-only for this scenario",
+            name,
+            resolution,
+            present_only,
+        )
+    return name
+
+
+def _parse_bbox(text: str) -> tuple[float, float, float, float]:
+    parts = [float(v) for v in text.split(",")]
+    if len(parts) != 4:
+        raise argparse.ArgumentTypeError("--bbox needs west,south,east,north")
+    return (parts[0], parts[1], parts[2], parts[3])
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO)
     settings = get_settings()
@@ -1112,6 +1574,11 @@ def main() -> None:
         help="default: the version's own source (mixing sources is refused)",
     )
     s.add_argument("--src-dir", type=Path, help="pre-downloaded CHELSA future files")
+    s.add_argument(
+        "--resolution",
+        help="build the future on the version's regional high-resolution grid (e.g. 30s; "
+        "CHELSA versions with an add-hires --bbox stack)",
+    )
     d = sub.add_parser("derive", help="new version with a different predictor screening")
     d.add_argument("--from", dest="src_version", required=True)
     d.add_argument("--version", required=True)
@@ -1125,10 +1592,18 @@ def main() -> None:
     i.add_argument("--version", required=True)
     i.add_argument("--source", required=True)
     i.add_argument("--resolution", required=True)
-    h = sub.add_parser("add-hires", help="attach a finer WorldClim stack to a version")
+    h = sub.add_parser("add-hires", help="attach a finer stack (WorldClim, or regional CHELSA)")
     h.add_argument("--version", default=settings.bioclim_version)
     h.add_argument("--resolution", default="30s", choices=RESOLUTIONS)
     h.add_argument("--src", type=Path, help="local 19-band stack instead of downloading")
+    h.add_argument(
+        "--bbox",
+        type=_parse_bbox,
+        help="CHELSA versions: west,south,east,north of a regional stack read from CHELSA's "
+        "native 30″ COGs (windowed reads, no global download)",
+    )
+    h.add_argument("--src-dir", type=Path, help="pre-downloaded CHELSA files (CHELSA versions)")
+    h.add_argument("--max-cells", type=int, help=f"default {CHELSA_HIRES_MAX_CELLS:,}")
     bl = sub.add_parser("add-bias-layer", help="static observer-bias raster (travel time, ...)")
     bl.add_argument("--version", default=settings.bioclim_version)
     bl.add_argument("--name", required=True, help=f"presets: {', '.join(BIAS_LAYER_PRESETS)}")
@@ -1191,7 +1666,15 @@ def main() -> None:
             args.citation,
         )
     elif args.cmd == "add-hires":
-        add_hires(args.version, args.resolution, settings.bioclim_root, args.src)
+        add_hires(
+            args.version,
+            args.resolution,
+            settings.bioclim_root,
+            args.src,
+            bbox=args.bbox,
+            src_dir=args.src_dir,
+            max_cells=args.max_cells,
+        )
     elif args.cmd == "build-chelsa":
         variables = (
             DEFAULT_CHELSA_VARIABLES
@@ -1231,6 +1714,7 @@ def main() -> None:
             settings.bioclim_root,
             args.source,
             args.src_dir,
+            args.resolution,
         )
     else:
         install_local_stack(

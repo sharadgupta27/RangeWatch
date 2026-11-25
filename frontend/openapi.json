@@ -4928,6 +4928,14 @@
             "type": "array",
             "title": "Hires Resolutions"
           },
+          "hires_regions": {
+            "items": {
+              "$ref": "#/components/schemas/HiresRegionOut"
+            },
+            "type": "array",
+            "title": "Hires Regions",
+            "description": "High-resolution stacks that cover only a region (study regions must lie inside), with their futures; stacks not listed here are global"
+          },
           "scenarios": {
             "items": {
               "type": "string"
@@ -6143,6 +6151,48 @@
         ],
         "title": "HiresLayer",
         "description": "Regional high-resolution projection of the same model (no retraining)."
+      },
+      "HiresRegionOut": {
+        "properties": {
+          "resolution": {
+            "type": "string",
+            "title": "Resolution"
+          },
+          "bbox": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Bbox",
+            "description": "[west, south, east, north] of the stack's grid"
+          },
+          "scenarios": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Scenarios",
+            "description": "Futures registered on this regional grid"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          }
+        },
+        "type": "object",
+        "required": [
+          "resolution",
+          "bbox"
+        ],
+        "title": "HiresRegionOut",
+        "description": "A regional high-resolution stack (CHELSA 30\u2033 read over a bbox) and its futures."
       },
       "HiresRequest": {
         "properties": {
@@ -10446,6 +10496,18 @@
               }
             ],
             "description": "Set for multi-GCM ensembles (U7): suitability is the GCM mean, the extrapolation mask flags MESS < 0 under any GCM"
+          },
+          "resolution": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution",
+            "description": "Grid of a regional high-resolution projection (e.g. 30s); null = the version grid"
           }
         },
         "type": "object",

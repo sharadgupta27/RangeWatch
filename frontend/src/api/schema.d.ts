@@ -1679,6 +1679,11 @@ export interface components {
             resolution: string;
             /** Hires Resolutions */
             hires_resolutions?: string[];
+            /**
+             * Hires Regions
+             * @description High-resolution stacks that cover only a region (study regions must lie inside), with their futures; stacks not listed here are global
+             */
+            hires_regions?: components["schemas"]["HiresRegionOut"][];
             /** Scenarios */
             scenarios?: string[];
             /**
@@ -2137,6 +2142,26 @@ export interface components {
             } | null;
             /** Created Ts */
             created_ts: string;
+        };
+        /**
+         * HiresRegionOut
+         * @description A regional high-resolution stack (CHELSA 30″ read over a bbox) and its futures.
+         */
+        HiresRegionOut: {
+            /** Resolution */
+            resolution: string;
+            /**
+             * Bbox
+             * @description [west, south, east, north] of the stack's grid
+             */
+            bbox: number[];
+            /**
+             * Scenarios
+             * @description Futures registered on this regional grid
+             */
+            scenarios?: string[];
+            /** Source */
+            source?: string | null;
         };
         /** HiresRequest */
         HiresRequest: {
@@ -3580,6 +3605,11 @@ export interface components {
             change_summary?: components["schemas"]["ChangeSummaryOut"] | null;
             /** @description Set for multi-GCM ensembles (U7): suitability is the GCM mean, the extrapolation mask flags MESS < 0 under any GCM */
             gcm_ensemble?: components["schemas"]["GcmEnsembleOut"] | null;
+            /**
+             * Resolution
+             * @description Grid of a regional high-resolution projection (e.g. 30s); null = the version grid
+             */
+            resolution?: string | null;
         };
         /** SeverityComponents */
         SeverityComponents: {

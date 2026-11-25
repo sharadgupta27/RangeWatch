@@ -692,6 +692,7 @@ def get_layers(
                     if ens
                     else None
                 ),
+                resolution=entry.get("resolution") if isinstance(entry, dict) else None,
             )
         )
     layers.scenarios = scenario_layers
@@ -725,13 +726,20 @@ def get_layers(
     meta_path = settings.bioclim_root / str(bioclim_version) / METADATA_FILENAME
     if bioclim_version and meta_path.exists():
         meta = BioclimMetadata.load(meta_path)
-        layers.scenarios_available = list(meta.scenarios)
+        # A regional high-resolution model (e.g. 30″ CHELSA) also offers the futures
+        # registered on its regional grid.
+        region = mv.metrics.get("reproducibility", {}).get("study_region") or {}
+        region_res = region.get("resolution")
+        hires_names = list(meta.hires_scenarios(region_res)) if region_res else []
+        layers.scenarios_available = list(dict.fromkeys([*meta.scenarios, *hires_names]))
         # Futures this model cannot be projected onto (present-only predictors, e.g. CHELSA
         # relative humidity or wind), with the reason.
         predictors = list(mv.metrics.get("predictors") or [])
         unavailable = dict(mv.artifacts.get("scenarios_unavailable") or {})
-        for name in meta.scenarios:
-            missing = meta.unavailable_in_scenario(name, predictors)
+        for name in layers.scenarios_available:
+            missing = meta.unavailable_in_scenario(
+                name, predictors, hires=region_res if name in hires_names else None
+            )
             if missing and name not in unavailable:
                 unavailable[name] = (
                     f"uses {', '.join(missing)}, which the climate source does not provide "
