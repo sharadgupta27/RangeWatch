@@ -177,6 +177,54 @@
   <div class="caveat">{{ caveat }}</div>
 </section>
 
+{% if climate_change %}{% set cc = climate_change %}
+<!-- 8b. Climate-change outlook (GCM ensembles) -->
+<section>
+  <h2>Climate-change outlook</h2>
+  <p class="meta">The current model projected onto CMIP6 futures without retraining, binarised at
+    the model threshold ({{ cc.rows[0].rc.threshold | num(3) }}); one row per SSP × period (the
+    unweighted multi-GCM ensemble where one exists). Percentages are relative to today's
+    suitable area. Every future map carries its own extrapolation mask: the last column is the
+    share of land with MESS &lt; 0 (under any GCM for ensembles), where change is unreliable.</p>
+  <table class="compact">
+    <tr><th>SSP</th><th>Period</th><th>Projection</th><th>Gain</th><th>Loss</th><th>Net</th>
+        <th>Stable km²</th><th>Centroid shift</th><th>Elev. shift</th><th>GCM SD</th>
+        <th>Extrapolated</th></tr>
+    {% for r in cc.rows %}{% set rc = r.rc %}
+    <tr><td>{{ r.ssp }}</td><td>{{ r.period }}</td><td>{{ r.label }}</td>
+        <td>{% if rc.gain_pct is not none %}+{{ rc.gain_pct | num(1) }}%{% else %}–{% endif %}</td>
+        <td>{% if rc.loss_pct is not none %}−{{ rc.loss_pct | num(1) }}%{% else %}–{% endif %}</td>
+        <td>{% if rc.net_change_pct is not none %}{{ '%+.1f' | format(rc.net_change_pct) }}%{% else %}–{% endif %}</td>
+        <td>{{ rc.stable_km2 | num }}</td>
+        <td>{% if rc.centroid_shift_km is not none %}{{ rc.centroid_shift_km | num }} km{% if rc.centroid_bearing_label %} {{ rc.centroid_bearing_label }} ({{ rc.centroid_bearing_deg | num }}°){% endif %}{% else %}–{% endif %}</td>
+        <td>{% if rc.elevation_shift_m is not none %}{{ '%+.0f' | format(rc.elevation_shift_m) }} m{% else %}n/a{% endif %}</td>
+        <td>{{ r.sd_land_mean | num(3) }}</td>
+        <td>{{ r.extrapolated | pct }}</td></tr>
+    {% endfor %}
+  </table>
+  {% if cc.elevation_reason %}<p class="small">Elevational shift not reported: {{ cc.elevation_reason }}.</p>{% endif %}
+  {% if cc.varpart %}
+  <h3>Sources of projection uncertainty</h3>
+  <table class="compact">
+    <tr><th>Period</th><th>Design</th><th>GCM</th><th>SSP</th><th>GCM × SSP (residual)</th><th>Extrapolated</th></tr>
+    {% for v in cc.varpart %}
+    <tr><td>{{ v.period }}</td>
+        <td>{{ v.levels.gcm | length }} GCMs × {{ v.levels.ssp | length }} SSPs</td>
+        <td>{{ v.fractions.gcm | pct }}</td><td>{{ v.fractions.ssp | pct }}</td>
+        <td>{{ v.fractions.residual | pct }}</td>
+        <td>{{ v.extrapolated_any_projection_land_fraction | pct }}</td></tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+  <p class="small"><strong>Methods.</strong> {{ cc.range_change_method }}
+    {% if cc.varpart %}{{ cc.varpart_method }}{% set mc = cc.varpart[0].model_component %}{% if mc and mc.reason %} Not included: {{ mc.reason }}.{% endif %}{% endif %}
+    GCMs are combined without skill weighting (model democracy); the between-GCM standard
+    deviation (GCM SD, land-area-weighted mean) and the GCM-agreement map show where the
+    climate model matters.</p>
+  <div class="caveat">{{ caveat }}</div>
+</section>
+{% endif %}
+
 <!-- 9. Methods & references -->
 <section class="methods">
   <h2>Methods &amp; reproducibility</h2>

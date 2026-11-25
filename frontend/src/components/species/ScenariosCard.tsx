@@ -7,6 +7,8 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { mapActions } from '@/store/mapStore'
 
+import { ClimateChangeSummary } from './ClimateChangeSummary'
+
 const pct = (v: number) => `${(v * 100).toFixed(1)}%`
 
 /** CMIP6 "what-if" projections of the current model (no retraining), each with its own MESS. */
@@ -100,12 +102,34 @@ export function ScenariosCard({
                     Suitable under all GCMs {pct(e.suitable_all_gcms_land_fraction)} of land · some
                     but not all {pct(e.gcm_disagreement_land_fraction)} · extrapolated under any GCM{' '}
                     {pct(e.extrapolated_any_gcm_land_fraction)}
+                    {e.sd_land_mean != null && <> · mean GCM spread (SD) {e.sd_land_mean.toFixed(3)}</>}
+                  </div>
+                  <div className="flex gap-2">
+                    {e.agreement && (
+                      <button
+                        type="button"
+                        className="hover:text-primary hover:underline"
+                        onClick={() => mapActions.setProjection(`product:${e.agreement!.id}`)}
+                      >
+                        agreement map
+                      </button>
+                    )}
+                    {e.sd && (
+                      <button
+                        type="button"
+                        className="hover:text-primary hover:underline"
+                        onClick={() => mapActions.setProjection(`product:${e.sd!.id}`)}
+                      >
+                        spread (SD) map
+                      </button>
+                    )}
                   </div>
                 </div>
               )
             })}
           </div>
         )}
+        <ClimateChangeSummary layers={layers} />
         {missing.length > 0 && (
           <Button size="sm" onClick={() => project.mutate()} disabled={project.isPending || jobActive}>
             {project.isPending || jobActive ? <Loader2 className="animate-spin" /> : <CloudSun />}

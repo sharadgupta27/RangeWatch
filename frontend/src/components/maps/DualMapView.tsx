@@ -64,25 +64,29 @@ export function diagnosticLayers(layers: LayerSet): RasterLayer[] {
 }
 
 /** Further map products (binary maps, limiting factor, agreement, change, survey priority),
- * plus each scenario's present → scenario change map and each GCM ensemble's agreement map. */
+ * plus each scenario's present → scenario change map, each GCM ensemble's agreement and
+ * between-GCM spread (SD) maps, and the per-period variance-partition maps. */
 export function productLayers(layers: LayerSet): RasterLayer[] {
   return [
     ...(layers.products ?? []),
     ...(layers.scenarios ?? []).flatMap((s) => [
       ...(s.change ? [s.change] : []),
       ...(s.gcm_ensemble?.agreement ? [s.gcm_ensemble.agreement] : []),
+      ...(s.gcm_ensemble?.sd ? [s.gcm_ensemble.sd] : []),
     ]),
+    ...(layers.variance_partition ?? []).flatMap((v) => v.layers ?? []),
   ]
 }
 
-/** The scenario a scenario-derived product (change:<name>, gcm-agreement:<name>) belongs to. */
+const SCENARIO_PRODUCT_PREFIXES = ['change:', 'gcm-agreement:', 'gcm-sd:'] as const
+
+/** The scenario a scenario-derived product (change:<name>, gcm-agreement:<name>,
+ * gcm-sd:<name>) belongs to. */
 function productScenario(layers: LayerSet, pid: string) {
-  const name = pid.startsWith('change:')
-    ? pid.slice('change:'.length)
-    : pid.startsWith('gcm-agreement:')
-      ? pid.slice('gcm-agreement:'.length)
-      : null
-  return name == null ? undefined : (layers.scenarios?.find((s) => s.id === `scenario:${name}`) ?? null)
+  const prefix = SCENARIO_PRODUCT_PREFIXES.find((p) => pid.startsWith(p))
+  if (prefix === undefined) return undefined
+  const name = pid.slice(prefix.length)
+  return layers.scenarios?.find((s) => s.id === `scenario:${name}`) ?? null
 }
 
 /**
@@ -102,8 +106,20 @@ export function resolveProjection(
     if (sc !== undefined) {
       // A scenario's products carry that scenario's own extrapolation mask (for a GCM
       // ensemble: MESS < 0 under any GCM).
-      const base = pid.startsWith('change:') ? sc?.change : sc?.gcm_ensemble?.agreement
+      const base = pid.startsWith('change:')
+        ? sc?.change
+        : pid.startsWith('gcm-sd:')
+          ? sc?.gcm_ensemble?.sd
+          : sc?.gcm_ensemble?.agreement
       return { base: base ?? null, extrapolation: (consensus && sc?.consensus) || sc?.extrapolation || null }
+    }
+    if (pid.startsWith('varpart:')) {
+      // Variance-partition maps carry the mask of MESS < 0 under any projection of the period.
+      const vp = layers.variance_partition?.find((v) => (v.layers ?? []).some((l) => l.id === pid))
+      return {
+        base: vp?.layers?.find((l) => l.id === pid) ?? null,
+        extrapolation: vp?.extrapolation ?? null,
+      }
     }
     const current = (consensus && layers.consensus_overlay) || layers.extrapolation || null
     return { base: productLayers(layers).find((l) => l.id === pid) ?? null, extrapolation: current }

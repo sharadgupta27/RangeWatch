@@ -56,6 +56,9 @@ def index(
         if key.startswith("scenario:"):
             _, name, part = key.split(":")
             label, desc = f"Scenario {name.replace('_', ' ')} — {part}", f"{part} under {name}"
+        elif key.startswith("variance_partition:"):
+            _, period, comp = key.split(":")
+            label = f"Variance partition {period} — {comp}"
         items.append(
             ExportItem(
                 id=key,

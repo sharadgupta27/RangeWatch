@@ -50,6 +50,11 @@ RASTERS: dict[str, tuple[str, str, list[str]]] = {
     ),
     "priority": ("Survey priority", "Where surveys add most, 0–1", ["data"]),
     "effort": ("Sampling effort", "log10(target-group GBIF records + 1)", ["data"]),
+    "variance_partition": (
+        "Variance partition",
+        "Share (0–1) of the GCM × SSP variance of suitability per component, one period",
+        ["data"],
+    ),
 }
 COG_TYPE = "image/tiff; application=geotiff; profile=cloud-optimized"
 
@@ -70,8 +75,13 @@ def raster_paths(mv: ModelVersionRecord, artifacts: ArtifactStore) -> dict[str, 
                 out[f"scenario:{name}:gcm_agreement"] = artifacts.local_path(
                     entry["gcm_ensemble"]["agreement"]
                 )
+            if (entry.get("gcm_ensemble") or {}).get("sd"):
+                out[f"scenario:{name}:gcm_sd"] = artifacts.local_path(entry["gcm_ensemble"]["sd"])
         elif isinstance(entry, str):
             out[f"scenario:{name}:suitability"] = artifacts.local_path(entry)
+    for period, entry in (a.get("variance_partition") or {}).items():
+        for comp, uri in ((entry or {}).get("rasters") or {}).items():
+            out[f"variance_partition:{period}:{comp}"] = artifacts.local_path(uri)
     return {k: p for k, p in out.items() if p.exists()}
 
 
@@ -332,6 +342,9 @@ def stac_item(
         if key.startswith("scenario:"):
             _, name, part = key.split(":")
             label = f"{part} — {name}"
+        elif key.startswith("variance_partition:"):
+            _, period, comp = key.split(":")
+            label = f"Variance partition {period} — {comp}"
         assets[key] = {
             "href": f"{prefix}/raster/{key}",
             "type": COG_TYPE,

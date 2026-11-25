@@ -1324,6 +1324,103 @@ class GcmEnsembleOut(ApiModel):
     agreement: RasterLayer | None = Field(
         None, description="Number of GCMs calling each cell suitable (map layer)"
     )
+    sd: RasterLayer | None = Field(
+        None,
+        description="Between-GCM spread: per-cell standard deviation of the members' "
+        "suitability (map layer; null for ensembles built before it existed)",
+    )
+    sd_land_mean: float | None = Field(
+        None, description="Land-area-weighted mean of the between-GCM standard deviation"
+    )
+    sd_max: float | None = None
+    sd_ddof: int | None = Field(None, description="Delta degrees of freedom of the SD (1)")
+
+
+# ------------------------------------------------------------------ climate-change assessment
+class CentroidOut(ApiModel):
+    longitude: float
+    latitude: float
+
+
+class RangeChangeOut(ApiModel):
+    """Present → scenario range change at the model threshold (same model, no retraining)."""
+
+    threshold: float
+    present_suitable_km2: float
+    future_suitable_km2: float
+    gain_km2: float
+    loss_km2: float
+    stable_km2: float = Field(description="Suitable now and in the scenario")
+    net_change_km2: float
+    gain_pct: float | None = Field(None, description="Gain as % of the present suitable area")
+    loss_pct: float | None = Field(None, description="Loss as % of the present suitable area")
+    net_change_pct: float | None = Field(
+        None, description="(future − present suitable area) as % of the present suitable area"
+    )
+    stable_pct: float | None = None
+    centroid_present: CentroidOut | None = Field(
+        None, description="Area-weighted centroid of the present suitable cells"
+    )
+    centroid_future: CentroidOut | None = None
+    centroid_shift_km: float | None = Field(
+        None, description="Geodesic distance (WGS84) between the two centroids"
+    )
+    centroid_bearing_deg: float | None = Field(
+        None, description="Initial bearing of the shift, degrees clockwise from north"
+    )
+    centroid_bearing_label: str | None = None
+    elevation_present_mean_m: float | None = None
+    elevation_future_mean_m: float | None = None
+    elevation_shift_m: float | None = Field(
+        None,
+        description="Mean elevation of future suitable cells minus present (null without an "
+        "elevation layer: see elevation_reason)",
+    )
+    elevation_status: Literal["available", "unavailable"] = "unavailable"
+    elevation_reason: str | None = None
+    method: str
+
+
+class VarianceModelComponentOut(ApiModel):
+    status: Literal["available", "unavailable"]
+    reason: str | None = None
+
+
+class VariancePartitionOut(ApiModel):
+    """Per-period decomposition of the variance of projected suitability across GCM × SSP."""
+
+    period: str
+    status: Literal["available", "unavailable"]
+    reason: str | None = None
+    factors: list[str] = Field(default_factory=list)
+    levels: dict[str, list[str]] = Field(
+        default_factory=dict, description="GCMs and SSPs of the balanced design"
+    )
+    n_projections: int | None = None
+    components: list[str] = Field(default_factory=list)
+    fractions: dict[str, float | None] = Field(
+        default_factory=dict,
+        description="Global share of variance per component: land-area-weighted sums of "
+        "squares pooled over cells",
+    )
+    mean_cell_fractions: dict[str, float | None] = Field(
+        default_factory=dict,
+        description="Land-area-weighted mean of the per-cell fractions (cells with variance)",
+    )
+    mean_variance: float | None = None
+    land_fraction_with_variance: float | None = None
+    extrapolated_any_projection_land_fraction: float | None = None
+    left_out: list[str] = Field(
+        default_factory=list, description="Projections outside the balanced GCM × SSP grid"
+    )
+    model_component: VarianceModelComponentOut | None = None
+    method: str | None = None
+    layers: list[RasterLayer] = Field(
+        default_factory=list, description="Per-cell fraction maps, one per component"
+    )
+    extrapolation: RasterLayer | None = Field(
+        None, description="MESS < 0 under any projection of the design (paired with the maps)"
+    )
 
 
 class ScenarioLayer(ApiModel):
@@ -1349,6 +1446,9 @@ class ScenarioLayer(ApiModel):
         None,
         description="Set for multi-GCM ensembles (U7): suitability is the GCM mean, the "
         "extrapolation mask flags MESS < 0 under any GCM",
+    )
+    range_change: RangeChangeOut | None = Field(
+        None, description="Present → scenario range-change metrics (null for legacy entries)"
     )
 
 
@@ -1419,6 +1519,11 @@ class LayerSet(ApiModel):
         default_factory=list,
         description="Further map products: binary maps per threshold rule, limiting factor, "
         "ensemble agreement, change since the previous version, survey priority",
+    )
+    variance_partition: list[VariancePartitionOut] = Field(
+        default_factory=list,
+        description="Per period: share of the variance of projected suitability due to GCM, "
+        "SSP and their interaction (residual)",
     )
     caveats: LayerCaveats | None = None
 

@@ -238,6 +238,7 @@ python -m src.features.bioclim_store build-chelsa --version chelsa_v1 --match bi
 python -m src.features.bioclim_store build-chelsa --version chelsa_v2 --match bioclim_v2 --variables default --with-hires  # CHELSA for training: + humidity/VPD/wind/… and 30″
 python -m src.features.bioclim_store add-scenario --version chelsa_v2 --gcm MPI-ESM1-2-HR --ssp ssp585 --period 2041-2070  # CHELSA CMIP6 future
 python -m src.features.bioclim_store add-soil --from bioclim_v2 --version bioclim_v3_soil  # SoilGrids 2.0, ≈100 MB at 5 km
+python -m src.features.bioclim_store add-elevation --version bioclim_v2  # WorldClim wc2.1_<res>_elev (or --src); not a predictor
 python -m src.features.quality_refs build --version quality_refs_v1  # data-quality gazetteers, ≈45 s
 ```
 
@@ -612,6 +613,28 @@ bulletin; *Model insights* tab):
 suitable), the present → ensemble change map, and an extrapolation mask flagging cells
 extrapolated under *any* GCM. Ensembles appear as scenarios on the map and are rebuilt
 whenever a member is re-projected.
+
+The ensemble outputs also include the following (code: `modeling/climate_change.py`):
+
+- **Between-GCM spread**: `sd_ensemble_<ssp>_<period>.tif`, the per-cell SD (ddof = 1) of the
+  member suitabilities. It is a toggleable map product next to the agreement map.
+- **Range-change metrics** per scenario against the present, at the version's threshold: %
+  gain, % loss, net change, stable km² (latitude-weighted cell areas), centroid shift of the
+  suitable area (area-weighted spherical centroid; WGS84 geodesic km and bearing) and
+  elevational shift (mean elevation of suitable cells, future minus present). The elevational
+  shift needs `add-elevation`, an auxiliary layer stored in `auxiliary_layers/`. It is
+  DVC-tracked with the version and never offered as a predictor. Without it the shift is
+  null, with the reason.
+- **Variance partitioning** per period: a two-way ANOVA sum-of-squares split of the variance
+  across the largest balanced GCM × SSP grid into GCM, SSP and residual (the GCM × SSP
+  interaction). It writes `varpart_<period>_{gcm,ssp,residual}.tif` and a paired
+  any-projection MESS mask, plus land-area-weighted global fractions. Model-parameter
+  uncertainty is not partitioned, because scenarios are projected with the single fitted model.
+
+These summaries are stored in the version's artifacts metadata. The layers API, the
+*Climate scenarios* card and the bulletin's *Climate-change outlook* table show them, with
+extrapolated shares and the transferability caveat. Older versions get them on the next
+scenario projection.
 
 **Model cards (U13).** *Model card* tab and `GET …/exports/model-card` (JSON or `?format=md`,
 also in the zip bundle): the confidence label and the transferability caveat first, then
