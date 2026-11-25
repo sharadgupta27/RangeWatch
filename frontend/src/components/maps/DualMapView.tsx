@@ -1,6 +1,6 @@
 import type { PickingInfo } from '@deck.gl/core'
 import { useSelector } from '@tanstack/react-store'
-import { AlertTriangle, Layers, Map as MapIcon } from 'lucide-react'
+import { AlertTriangle, Info, Layers, Map as MapIcon } from 'lucide-react'
 import { useMemo } from 'react'
 
 import type { LayerSet, NativeRangeOut, RasterLayer, Timeline } from '@/api/types'
@@ -12,6 +12,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { resolutionLabel } from '@/lib/utils'
 import {
   DIAGNOSTIC_LAYER_IDS,
+  isBamLayer,
   isDiagnosticLayer,
   mapActions,
   mapStore,
@@ -22,6 +23,7 @@ import {
 
 import { DeckMap } from './DeckMap'
 import {
+  bamLayers,
   effortLayer,
   hiresLayers,
   nativeRangeLayer,
@@ -136,6 +138,10 @@ export function resolveProjection(
   }
   const current = (consensus && layers.consensus_overlay) || layers.extrapolation || null
   if (id === 'zones') return { base: layers.zones ?? null, extrapolation: current }
+  // BAM: accessibility (M) is climate-independent (no overlay); establishment (A × M) inherits
+  // the current-climate extrapolation overlay of suitability.
+  if (id === 'accessibility') return { base: layers.accessibility ?? null, extrapolation: null }
+  if (id === 'establishment') return { base: layers.establishment ?? null, extrapolation: current }
   return { base: layers.suitability ?? null, extrapolation: current }
 }
 
@@ -189,11 +195,13 @@ export function DualMapView({ layers, nativeRange, timeline }: Props) {
   const hires = projection === 'suitability' ? layers.hires : null
   const rightLayers = useMemo(
     () => [
-      ...projectionLayers({ base, extrapolation }, messOverlay),
+      ...(isBamLayer(projection)
+        ? bamLayers({ id: projection, base, extrapolation }, messOverlay)
+        : projectionLayers({ base, extrapolation }, messOverlay)),
       ...(hiresOverlay ? hiresLayers(hires, messOverlay, overlaySource) : []),
       ...makeNative('native-range-right'),
     ],
-    [base, extrapolation, messOverlay, overlaySource, hires, hiresOverlay, makeNative],
+    [projection, base, extrapolation, messOverlay, overlaySource, hires, hiresOverlay, makeNative],
   )
 
   const hasModel = !!layers.suitability
@@ -297,10 +305,20 @@ export function DualMapView({ layers, nativeRange, timeline }: Props) {
                   }}
                   aria-label="Projection layer"
                 >
-                  <ToggleGroupItem value="suitability">
-                    <Layers /> Suitability
+                  <ToggleGroupItem value="suitability" title={layers.suitability?.description}>
+                    <Layers /> Climatic suitability (A)
                   </ToggleGroupItem>
                   <ToggleGroupItem value="zones">Range zones</ToggleGroupItem>
+                  {layers.accessibility && (
+                    <ToggleGroupItem value="accessibility" title={layers.accessibility.description}>
+                      Accessibility (M)
+                    </ToggleGroupItem>
+                  )}
+                  {layers.establishment && (
+                    <ToggleGroupItem value="establishment" title={layers.establishment.description}>
+                      Establishment likelihood
+                    </ToggleGroupItem>
+                  )}
                   <ToggleGroupItem value="extrapolation">
                     {diagnostics.length > 1 ? 'Extrapolation' : 'MESS'}
                   </ToggleGroupItem>
@@ -362,7 +380,7 @@ export function DualMapView({ layers, nativeRange, timeline }: Props) {
                     </SelectContent>
                   </Select>
                 )}
-                {!isDiagnostic && (
+                {!isDiagnostic && projection !== 'accessibility' && (
                   <div className="flex items-center gap-1.5 rounded-lg border bg-card/85 px-2.5 py-1 text-xs shadow-sm backdrop-blur">
                     <Tooltip>
                       <TooltipTrigger asChild>
@@ -414,7 +432,7 @@ export function DualMapView({ layers, nativeRange, timeline }: Props) {
                 {base && (
                   <RasterLegend
                     layer={base}
-                    showDescription={(isDiagnostic && base.id !== 'mess') || isProduct}
+                    showDescription={(isDiagnostic && base.id !== 'mess') || isProduct || isBamLayer(projection)}
                   />
                 )}
                 {messOverlay && extrapolation && <RasterLegend layer={extrapolation} />}
@@ -438,6 +456,21 @@ export function DualMapView({ layers, nativeRange, timeline }: Props) {
                     </Badge>
                   </TooltipTrigger>
                   <TooltipContent side="left">{caveats.transferability_caveat}</TooltipContent>
+                </Tooltip>
+              )}
+              {caveats?.bam_explanation && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Badge
+                      variant="secondary"
+                      className="absolute top-12 right-3 cursor-help bg-card/85 backdrop-blur"
+                    >
+                      <Info /> A ≠ A×M ≠ risk
+                    </Badge>
+                  </TooltipTrigger>
+                  <TooltipContent side="left" className="max-w-80">
+                    {caveats.bam_explanation}
+                  </TooltipContent>
                 </Tooltip>
               )}
             </>

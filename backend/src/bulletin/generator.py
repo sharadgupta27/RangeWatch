@@ -13,7 +13,13 @@ from rasterio.enums import Resampling
 
 from src.bulletin import charts
 from src.config import Settings
-from src.domain import PREDICTOR_DESCRIPTIONS, ModelVersionRecord, NativeRange, SpeciesRecord
+from src.domain import (
+    BAM_EXPLANATION,
+    PREDICTOR_DESCRIPTIONS,
+    ModelVersionRecord,
+    NativeRange,
+    SpeciesRecord,
+)
 from src.features.raster_sampler import read_raster_overview
 from src.modeling.climate_change import (
     RANGE_CHANGE_METHOD,
@@ -67,6 +73,10 @@ REFERENCES = [
     "Kass, J.M. et al. (2023). wallace 2: a shiny app for modeling species niches and "
     "distributions redesigned to facilitate expansion via module contributions. Ecography.",
     "GEO BON — BON in a Box, Species Distribution Models indicator pipeline.",
+    "Soberón, J. & Peterson, A.T. (2005). Interpretation of models of fundamental ecological "
+    "niches and species' distributional areas. Biodiversity Informatics 2: 1–10 (BAM).",
+    "Soberón, J. (2007). Grinnellian and Eltonian niches and geographic distributions of "
+    "species. Ecology Letters 10: 1115–1123.",
 ]
 
 
@@ -143,10 +153,17 @@ class BulletinGenerator:
                 resampling=Resampling.nearest,
             )
             consensus_fig = charts.consensus_map(consensus, t_cons, nr.geometry)
+        establishment_fig = None
+        if "establishment" in mv.artifacts:
+            est, t_est = read_raster_overview(
+                self.artifacts.local_path(mv.artifacts["establishment"]), max_width=1800
+            )
+            establishment_fig = charts.establishment_map(est, mess_arr, t_est, nr.geometry)
         figures = {
             "native_map": charts.native_range_map(suit, t_suit, m["threshold"], occ, nr.geometry),
             "global_map": charts.global_projection_map(zones, mess_arr, t_zones, nr.geometry),
             "consensus_map": consensus_fig,
+            "establishment_map": establishment_fig,
             "gauge": charts.severity_gauge(sev) if sev else None,
             "importance": charts.variable_importance_chart(m["variable_importance"]),
             "timeline": charts.timeline_chart(timeline),
@@ -166,6 +183,8 @@ class BulletinGenerator:
             "independent": list((mv.artifacts.get("independent_evaluation") or {}).values()),
             "effort": m.get("sampling_effort"),
             "climate_change": climate_change_context(mv.artifacts),
+            "access": m.get("accessibility"),
+            "bam_explanation": BAM_EXPLANATION,
             "caveat": TRANSFERABILITY_CAVEAT,
             "severity_footnote": methods_footnote(sev) if sev else "",
             "severity_components": COMPONENTS,

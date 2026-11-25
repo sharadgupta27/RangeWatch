@@ -1051,6 +1051,139 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AccessibilityDispersalInfo */
+        AccessibilityDispersalInfo: {
+            /**
+             * Kernel
+             * @constant
+             */
+            kernel: "negative_exponential";
+            /**
+             * Kernel Km
+             * @description Mean dispersal distance s of exp(−D / s)
+             */
+            kernel_km: number;
+            /**
+             * Cutoff Km
+             * @description Distance beyond which the kernel is set to 0
+             */
+            cutoff_km: number;
+            /** Distance */
+            distance: string;
+            /** Sources */
+            sources: string;
+            /**
+             * N Source Records
+             * @description Source records per effective label
+             */
+            n_source_records: {
+                [key: string]: number;
+            };
+            /**
+             * N Source Sites
+             * @description Source records de-duplicated to 0.01°
+             */
+            n_source_sites: number;
+        };
+        /** AccessibilityHumanInfo */
+        AccessibilityHumanInfo: {
+            /** Used */
+            used: boolean;
+            /**
+             * Weight
+             * @description w in M = 1 − (1 − d)(1 − w·h)
+             */
+            weight: number;
+            /** Combination */
+            combination: string;
+            /** Layers */
+            layers?: components["schemas"]["AccessibilityHumanLayerInfo"][];
+            /** Skipped */
+            skipped?: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Reason
+             * @description Why the human-mediated term is not used
+             */
+            reason?: string | null;
+        };
+        /** AccessibilityHumanLayerInfo */
+        AccessibilityHumanLayerInfo: {
+            /** Name */
+            name: string;
+            /**
+             * Direction
+             * @enum {string}
+             */
+            direction: "increasing" | "decreasing";
+            /** Transform */
+            transform: string;
+            /** Rescale Quantiles */
+            rescale_quantiles: number[];
+            /** Rescale Range */
+            rescale_range: number[];
+            /** Citation */
+            citation?: string | null;
+            /** Sha256 */
+            sha256?: string | null;
+        };
+        /**
+         * AccessibilityInfo
+         * @description BAM "M" layer (modeling/accessibility.py). Never used by the severity index.
+         */
+        AccessibilityInfo: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "available" | "unavailable" | "disabled";
+            /** Reason */
+            reason?: string | null;
+            /** Framework */
+            framework?: string | null;
+            /** Formula */
+            formula?: string | null;
+            /** Establishment Formula */
+            establishment_formula?: string | null;
+            /** Components */
+            components?: ("dispersal" | "human_mediated")[];
+            dispersal?: components["schemas"]["AccessibilityDispersalInfo"] | null;
+            human_mediated?: components["schemas"]["AccessibilityHumanInfo"] | null;
+            /** Accessible Min */
+            accessible_min?: number | null;
+            summary?: components["schemas"]["AccessibilitySummaryOut"] | null;
+            /**
+             * Affects Severity
+             * @default false
+             */
+            affects_severity: boolean;
+            /** Note */
+            note?: string | null;
+        };
+        /** AccessibilitySummaryOut */
+        AccessibilitySummaryOut: {
+            /** Land Mean Accessibility */
+            land_mean_accessibility?: number | null;
+            /**
+             * Land Accessible Fraction
+             * @description Share of land area with accessibility ≥ accessible_min
+             */
+            land_accessible_fraction?: number | null;
+            /** Land Mean Suitability */
+            land_mean_suitability?: number | null;
+            /** Land Mean Establishment */
+            land_mean_establishment?: number | null;
+            /** Candidate Mean Accessibility */
+            candidate_mean_accessibility?: number | null;
+            /**
+             * Candidate Accessible Fraction
+             * @description Share of the candidate invasion zone with accessibility ≥ min
+             */
+            candidate_accessible_fraction?: number | null;
+            /** Candidate Mean Establishment */
+            candidate_mean_establishment?: number | null;
+        };
         /** AlertOut */
         AlertOut: {
             /**
@@ -2658,6 +2791,12 @@ export interface components {
              * @default true
              */
             mess_required: boolean;
+            /**
+             * Bam Explanation
+             * @description Why climatic suitability (A) is not establishment likelihood (A × M) and neither is invasion risk
+             * @default BAM framework: a species establishes where Abiotic conditions (A, the climatic suitability this model estimates), Biotic interactions (B, not modelled) and Movement (M, whether the place can be reached from existing populations) coincide. Climatic suitability ≠ establishment likelihood (A × M) ≠ invasion risk, which also depends on biotic resistance, propagule pressure and impact. The suitability map shows where the climate fits, not where the species will arrive.
+             */
+            bam_explanation: string;
         };
         /** LayerSet */
         LayerSet: {
@@ -2703,6 +2842,10 @@ export interface components {
             hires_max_cells?: number | null;
             /** @description Target-group sampling effort (log records per pixel) */
             effort?: components["schemas"]["RasterLayer"] | null;
+            /** @description BAM M: accessibility from established populations, 0–1 */
+            accessibility?: components["schemas"]["RasterLayer"] | null;
+            /** @description Establishment likelihood = climatic suitability × accessibility, 0–1; a separate product (not invasion risk, not used by the severity index) */
+            establishment?: components["schemas"]["RasterLayer"] | null;
             /** @description Evaluation-only reference records (uploads, GBIF absences) */
             reference?: components["schemas"]["VectorLayer"] | null;
             /**
@@ -2956,6 +3099,8 @@ export interface components {
             survey_priority?: components["schemas"]["SurveyPriorityOut"] | null;
             /** @description Absent for versions trained before the effort layer existed */
             sampling_effort?: components["schemas"]["SamplingEffortOut"] | null;
+            /** @description BAM M (accessibility) and establishment likelihood: parameters, components and summaries; absent for versions trained before the layer existed */
+            accessibility?: components["schemas"]["AccessibilityInfo"] | null;
         };
         /** ModelVersionOut */
         ModelVersionOut: {
@@ -3859,6 +4004,8 @@ export interface components {
             bias_covariates?: components["schemas"]["BiasCovariatesInfo"] | null;
             /** @description Thinning method and result; absent for older versions (distance) */
             thinning?: components["schemas"]["ThinningInfo"] | null;
+            /** @description BAM M layer parameters and components; absent for older versions */
+            accessibility?: components["schemas"]["AccessibilityInfo"] | null;
         };
         /** ResponseCurveOut */
         ResponseCurveOut: {

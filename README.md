@@ -671,6 +671,18 @@ bulletin; *Model insights* tab):
   (gain / loss / stable), and a **survey-priority** map (suitability × (1 − effort) × (0.5 +
   0.5 × uncertainty), with the top cells listed: where to look next).
 
+**Accessibility and establishment (BAM).** The suitability map is labelled **Climatic
+suitability (A)**: the A of the BAM framework (Soberón & Peterson 2005), not where the species
+will arrive. Every version also gets `accessibility.tif` (**M**, 0–1: a negative-exponential
+dispersal kernel exp(−D / `SDM_ACCESS_KERNEL_KM`, default 100 km) from the nearest
+quality-filtered native or introduced record, great-circle distances; optionally combined with
+human-mediated layers registered via `bioclim_store add-bias-layer` as 1 − (1 − d)(1 − w·h),
+`SDM_ACCESS_HUMAN_LAYERS`, `SDM_ACCESS_HUMAN_WEIGHT`) and `establishment.tif` (suitability ×
+M). Both are separate map layers and a separate bulletin panel; parameters and components are
+logged in the version lineage. Suitability ≠ establishment ≠ invasion risk, and the severity
+index does **not** use them — how it could is proposed in
+[ADR 0004](docs/adr/0004-accessibility-and-severity.md).
+
 **Climate-change assessment (U7).** Scenarios registered as `<gcm>_<ssp>_<period>`
 (`bioclim_store add-scenario`) are grouped by SSP and period; every group with ≥ 2 GCMs gets a
 **GCM ensemble**: mean suitability, a GCM-agreement map (how many GCMs call each cell

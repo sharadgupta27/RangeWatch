@@ -28,11 +28,19 @@ export function isDiagnosticLayer(id: string): id is DiagnosticLayerId {
   return (DIAGNOSTIC_LAYER_IDS as readonly string[]).includes(id)
 }
 
-/** 'suitability' | 'zones' | a diagnostic | 'scenario:<name>' | 'product:<layer id>' (binary
- * maps, limiting factor, ensemble agreement, change maps, survey priority) */
+/** BAM views next to climatic suitability (A): accessibility (M) and establishment (A × M). */
+export type BamLayerId = 'accessibility' | 'establishment'
+export const BAM_LAYER_IDS: readonly BamLayerId[] = ['accessibility', 'establishment']
+export function isBamLayer(id: string): id is BamLayerId {
+  return (BAM_LAYER_IDS as readonly string[]).includes(id)
+}
+
+/** 'suitability' | 'zones' | a diagnostic | a BAM view | 'scenario:<name>' | 'product:<layer id>'
+ * (binary maps, limiting factor, ensemble agreement, change maps, survey priority) */
 export type ProjectionLayerId =
   | 'suitability'
   | 'zones'
+  | BamLayerId
   | DiagnosticLayerId
   | `scenario:${string}`
   | `product:${string}`

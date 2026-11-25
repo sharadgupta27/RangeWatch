@@ -153,6 +153,7 @@ def model_version_detail(mv: ModelVersionRecord) -> ModelVersionDetail:
             "inferred_absences": m.get("inferred_absences"),
             "change_previous": m.get("change_previous"),
             "survey_priority": m.get("survey_priority"),
+            "accessibility": m.get("accessibility"),
         }
     )
 

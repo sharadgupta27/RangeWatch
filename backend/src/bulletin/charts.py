@@ -247,3 +247,41 @@ def timeline_chart(timeline: pd.DataFrame) -> str:
         ax.legend(fontsize=6, frameon=False, loc="upper left", bbox_to_anchor=(1.0, 1.0))
     ax.set_ylabel("Records / year")
     return _to_data_uri(fig)
+
+
+# ---------------------------------------------------------------------------
+# BAM: establishment likelihood (climatic suitability × accessibility)
+# ---------------------------------------------------------------------------
+def establishment_map(
+    est: np.ndarray, mess_arr: np.ndarray, transform: Affine, native_geojson: dict[str, Any]
+) -> str:
+    """Establishment likelihood (A × M) with MESS < 0 hatched: the extrapolation caveat of
+    suitability carries over unchanged."""
+    fig, ax = plt.subplots(figsize=(7.2, 3.8))
+    ext = _extent(est, transform)
+    ax.set_facecolor("#dbe9f4")
+    land = np.where(np.isnan(est), np.nan, 0)
+    ax.imshow(land, extent=ext, cmap=ListedColormap(["#f1f3f5"]), interpolation="nearest")
+    shown = np.where(est > 0.01, est, np.nan)
+    im = ax.imshow(shown, extent=ext, cmap="inferno", vmin=0, vmax=1, interpolation="nearest")
+    if mess_arr.shape == est.shape:
+        ys = np.linspace(ext[3], ext[2], mess_arr.shape[0])
+        xs = np.linspace(ext[0], ext[1], mess_arr.shape[1])
+        extrap = np.where(np.isnan(mess_arr), 0, (mess_arr < 0).astype(float))
+        ax.contourf(xs, ys, extrap, levels=[0.5, 1.5], colors="none", hatches=["////"])
+    _plot_polygon(ax, native_geojson, color=INK, lw=0.8, ls="--")
+    ax.set_xlim(-180, 180)
+    ax.set_ylim(-60, 85)
+    ax.set_xticks([])
+    ax.set_yticks([])
+    ax.legend(
+        handles=[
+            Patch(facecolor="white", edgecolor=INK, hatch="////", label="MESS < 0 (extrapolation)")
+        ],
+        loc="lower left",
+        fontsize=6,
+        frameon=True,
+    )
+    cb = fig.colorbar(im, ax=ax, fraction=0.03, pad=0.02)
+    cb.set_label("Establishment likelihood (A × M)")
+    return _to_data_uri(fig)

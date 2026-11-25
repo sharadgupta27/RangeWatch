@@ -125,6 +125,22 @@ class Settings(BaseSettings):
     # Survey-priority raster ("where to look next", needs the effort layer).
     priority_layer_enabled: bool = True
 
+    # --- BAM "M" accessibility + establishment likelihood (modeling/accessibility.py) ---
+    # Separate map products, logged per version; they never change the severity index
+    # (proposal: docs/adr/0004-accessibility-and-severity.md).
+    access_layer_enabled: bool = True
+    # Mean dispersal distance s (km) of the negative-exponential kernel exp(-D / s) from the
+    # nearest established population: d = 0.37 at 100 km, 0.05 at 300 km. 100 km is a
+    # decade-scale natural/secondary spread for many invasive plants and insects; set it per
+    # deployment / taxon group where better dispersal data exist.
+    access_kernel_km: float = 100.0
+    # Human-mediated layers (names registered with `bioclim_store add-bias-layer`, e.g.
+    # travel_time, road_distance, population_density). None = every registered bias layer;
+    # an empty list = dispersal only.
+    access_human_layers: list[str] | None = None
+    # w in M = 1 - (1 - d)(1 - w*h): the largest accessibility human transport alone confers.
+    access_human_weight: float = 0.5
+
     # --- batch runs over species lists (U9): most species enqueued by one request ---
     batch_max_species: int = 200
     # Most names resolved against the GBIF backbone in one list request.

@@ -315,3 +315,39 @@ export function focusLayers(opts: {
   )
   return out
 }
+
+// --------------------------------------------------------------------------- BAM (A, M, A × M)
+/**
+ * Accessibility (the M of BAM: reachable from established populations, 0–1). It does not
+ * depend on climate, so no extrapolation overlay belongs on top of it.
+ */
+export function accessibilityLayer(opts: { layer: RasterLayer; visible?: boolean }): Layer {
+  return rasterTileLayer({ id: 'bam-accessibility', opacity: 0.8, ...opts })
+}
+
+/**
+ * Establishment likelihood = climatic suitability (A) × accessibility (M). A separate product,
+ * not invasion risk; the suitability extrapolation (MESS) overlay still applies to it.
+ */
+export function establishmentLayer(opts: { layer: RasterLayer; visible?: boolean }): Layer {
+  return rasterTileLayer({ id: 'bam-establishment', opacity: 0.85, ...opts })
+}
+
+/**
+ * The projection stack for a BAM view: the accessibility map alone, or the establishment map
+ * with the current-climate extrapolation overlay when enabled (inherited from suitability).
+ */
+export function bamLayers(
+  cfg: ProjectionLayerConfig & { id: 'accessibility' | 'establishment' },
+  messOverlay: boolean,
+): Layer[] {
+  if (!cfg.base) return []
+  if (cfg.id === 'accessibility') return [accessibilityLayer({ layer: cfg.base })]
+  const out: Layer[] = [establishmentLayer({ layer: cfg.base })]
+  if (cfg.extrapolation && messOverlay) {
+    out.push(
+      rasterTileLayer({ id: 'extrapolation-overlay', layer: cfg.extrapolation, opacity: 0.75 }),
+    )
+  }
+  return out
+}

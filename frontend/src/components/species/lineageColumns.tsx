@@ -444,6 +444,27 @@ export const lineageColumns = helper.columns([
       )
     },
   }),
+  // BAM "M" accessibility layer: kernel, sources and human-mediated layers, verbatim.
+  helper.accessor((row) => row.reproducibility.accessibility?.status ?? '', {
+    id: 'accessibility',
+    header: 'Accessibility (M)',
+    enableSorting: false,
+    cell: (info) => {
+      const a = info.row.original.reproducibility.accessibility
+      if (!a) {
+        return (
+          <span className="text-[11px] text-muted-foreground">
+            not recorded (trained before the accessibility layer)
+          </span>
+        )
+      }
+      return (
+        <div className="min-w-56 max-w-96 whitespace-normal break-all">
+          <KeyValues values={flatValues(a)} />
+        </div>
+      )
+    },
+  }),
   helper.accessor((row) => row.reproducibility.training_uploads?.length ?? 0, {
     id: 'training_uploads',
     header: 'Training uploads',

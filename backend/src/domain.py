@@ -421,3 +421,15 @@ class AlertSubscription:
     created_by: str = "anonymous"
     subscription_id: uuid.UUID = field(default_factory=uuid.uuid4)
     created_ts: datetime = field(default_factory=utcnow)
+
+
+# BAM framework copy shared by the layers API, the UI caveats and the bulletin
+# (modeling/accessibility.py).
+BAM_EXPLANATION = (
+    "BAM framework: a species establishes where Abiotic conditions (A, the climatic suitability "
+    "this model estimates), Biotic interactions (B, not modelled) and Movement (M, whether the "
+    "place can be reached from existing populations) coincide. Climatic suitability ≠ "
+    "establishment likelihood (A × M) ≠ invasion risk, which also depends on biotic resistance, "
+    "propagule pressure and impact. The suitability map shows where the climate fits, not "
+    "where the species will arrive."
+)
