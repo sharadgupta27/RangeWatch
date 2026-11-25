@@ -3145,6 +3145,389 @@
   },
   "components": {
     "schemas": {
+      "AccessibilityDispersalInfo": {
+        "properties": {
+          "kernel": {
+            "type": "string",
+            "const": "negative_exponential",
+            "title": "Kernel"
+          },
+          "kernel_km": {
+            "type": "number",
+            "title": "Kernel Km",
+            "description": "Mean dispersal distance s of exp(\u2212D / s)"
+          },
+          "cutoff_km": {
+            "type": "number",
+            "title": "Cutoff Km",
+            "description": "Distance beyond which the kernel is set to 0"
+          },
+          "distance": {
+            "type": "string",
+            "title": "Distance"
+          },
+          "sources": {
+            "type": "string",
+            "title": "Sources"
+          },
+          "n_source_records": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "N Source Records",
+            "description": "Source records per effective label"
+          },
+          "n_source_sites": {
+            "type": "integer",
+            "title": "N Source Sites",
+            "description": "Source records de-duplicated to 0.01\u00b0"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kernel",
+          "kernel_km",
+          "cutoff_km",
+          "distance",
+          "sources",
+          "n_source_records",
+          "n_source_sites"
+        ],
+        "title": "AccessibilityDispersalInfo"
+      },
+      "AccessibilityHumanInfo": {
+        "properties": {
+          "used": {
+            "type": "boolean",
+            "title": "Used"
+          },
+          "weight": {
+            "type": "number",
+            "title": "Weight",
+            "description": "w in M = 1 \u2212 (1 \u2212 d)(1 \u2212 w\u00b7h)"
+          },
+          "combination": {
+            "type": "string",
+            "title": "Combination"
+          },
+          "layers": {
+            "items": {
+              "$ref": "#/components/schemas/AccessibilityHumanLayerInfo"
+            },
+            "type": "array",
+            "title": "Layers"
+          },
+          "skipped": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Skipped"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "Why the human-mediated term is not used"
+          }
+        },
+        "type": "object",
+        "required": [
+          "used",
+          "weight",
+          "combination"
+        ],
+        "title": "AccessibilityHumanInfo"
+      },
+      "AccessibilityHumanLayerInfo": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "increasing",
+              "decreasing"
+            ],
+            "title": "Direction"
+          },
+          "transform": {
+            "type": "string",
+            "title": "Transform"
+          },
+          "rescale_quantiles": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Rescale Quantiles"
+          },
+          "rescale_range": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Rescale Range"
+          },
+          "citation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Citation"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sha256"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "direction",
+          "transform",
+          "rescale_quantiles",
+          "rescale_range"
+        ],
+        "title": "AccessibilityHumanLayerInfo"
+      },
+      "AccessibilityInfo": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "available",
+              "unavailable",
+              "disabled"
+            ],
+            "title": "Status"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "framework": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Framework"
+          },
+          "formula": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Formula"
+          },
+          "establishment_formula": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Establishment Formula"
+          },
+          "components": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "dispersal",
+                "human_mediated"
+              ]
+            },
+            "type": "array",
+            "title": "Components"
+          },
+          "dispersal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccessibilityDispersalInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "human_mediated": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccessibilityHumanInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "accessible_min": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accessible Min"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccessibilitySummaryOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "affects_severity": {
+            "type": "boolean",
+            "title": "Affects Severity",
+            "default": false
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "AccessibilityInfo",
+        "description": "BAM \"M\" layer (modeling/accessibility.py). Never used by the severity index."
+      },
+      "AccessibilitySummaryOut": {
+        "properties": {
+          "land_mean_accessibility": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Land Mean Accessibility"
+          },
+          "land_accessible_fraction": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Land Accessible Fraction",
+            "description": "Share of land area with accessibility \u2265 accessible_min"
+          },
+          "land_mean_suitability": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Land Mean Suitability"
+          },
+          "land_mean_establishment": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Land Mean Establishment"
+          },
+          "candidate_mean_accessibility": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate Mean Accessibility"
+          },
+          "candidate_accessible_fraction": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate Accessible Fraction",
+            "description": "Share of the candidate invasion zone with accessibility \u2265 min"
+          },
+          "candidate_mean_establishment": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate Mean Establishment"
+          }
+        },
+        "type": "object",
+        "title": "AccessibilitySummaryOut"
+      },
       "AlertOut": {
         "properties": {
           "alert_id": {
@@ -6759,6 +7142,12 @@
             "type": "boolean",
             "title": "Mess Required",
             "default": true
+          },
+          "bam_explanation": {
+            "type": "string",
+            "title": "Bam Explanation",
+            "description": "Why climatic suitability (A) is not establishment likelihood (A \u00d7 M) and neither is invasion risk",
+            "default": "BAM framework: a species establishes where Abiotic conditions (A, the climatic suitability this model estimates), Biotic interactions (B, not modelled) and Movement (M, whether the place can be reached from existing populations) coincide. Climatic suitability \u2260 establishment likelihood (A \u00d7 M) \u2260 invasion risk, which also depends on biotic resistance, propagule pressure and impact. The suitability map shows where the climate fits, not where the species will arrive."
           }
         },
         "type": "object",
@@ -6918,6 +7307,28 @@
               }
             ],
             "description": "Target-group sampling effort (log records per pixel)"
+          },
+          "accessibility": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RasterLayer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "BAM M: accessibility from established populations, 0\u20131"
+          },
+          "establishment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RasterLayer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Establishment likelihood = climatic suitability \u00d7 accessibility, 0\u20131; a separate product (not invasion risk, not used by the severity index)"
           },
           "reference": {
             "anyOf": [
@@ -7610,6 +8021,17 @@
               }
             ],
             "description": "Absent for versions trained before the effort layer existed"
+          },
+          "accessibility": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccessibilityInfo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "BAM M (accessibility) and establishment likelihood: parameters, components and summaries; absent for versions trained before the layer existed"
           }
         },
         "type": "object",
@@ -10095,6 +10517,17 @@
               }
             ],
             "description": "Thinning method and result; absent for older versions (distance)"
+          },
+          "accessibility": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccessibilityInfo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "BAM M layer parameters and components; absent for older versions"
           }
         },
         "type": "object",

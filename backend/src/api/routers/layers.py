@@ -517,8 +517,10 @@ def get_layers(
         artifacts,
         a["suitability"],
         "suitability",
-        "Suitability (current climate)",
-        "MaxEnt cloglog suitability, 0–1. Interpret together with the MESS layer.",
+        "Climatic suitability (A)",
+        "MaxEnt cloglog climatic suitability (current climate), 0–1 — the A of BAM: where the "
+        "climate fits, not where the species will arrive or establish. Interpret together "
+        "with the MESS layer.",
     )
     layers.mess = RasterLayer(
         id="mess",
@@ -595,6 +597,8 @@ def get_layers(
                 "presences there say nothing about suitability."
             ),
         )
+
+    layers.accessibility, layers.establishment = _bam_layers(settings, artifacts, mv)
 
     ext = mv.metrics.get("projection", {}).get("extrapolation") or {}
     layers.diagnostics = _diagnostic_layers(settings, artifacts, a, ext)
@@ -747,3 +751,84 @@ def get_layers(
         transferability_caveat=mv.metrics["transferability_caveat"],
     )
     return layers
+
+
+# ---------------------------------------------------------------------------
+# BAM accessibility (M) and establishment likelihood (modeling/accessibility.py)
+# ---------------------------------------------------------------------------
+ACCESSIBILITY_RAMP = [
+    (0.0, "#f7fcf5"),
+    (0.25, "#c7e9c0"),
+    (0.5, "#74c476"),
+    (0.75, "#238b45"),
+    (1.0, "#00441b"),
+]
+ESTABLISHMENT_RAMP = [
+    (0.0, "#000004"),
+    (0.25, "#57106e"),
+    (0.5, "#bc3754"),
+    (0.75, "#f98e09"),
+    (1.0, "#fcffa4"),
+]
+
+
+def _bam_layers(
+    settings: Settings, artifacts: ArtifactStore, mv: Any
+) -> tuple[RasterLayer | None, RasterLayer | None]:
+    """Accessibility (M) and establishment likelihood (A × M) map layers, when produced."""
+    a = mv.artifacts
+    info = mv.metrics.get("accessibility") or {}
+    disp = info.get("dispersal") or {}
+    human = info.get("human_mediated") or {}
+    kernel = disp.get("kernel_km")
+    human_txt = (
+        "plus human-mediated transport ("
+        + ", ".join(x["name"].replace("_", " ") for x in human.get("layers", []))
+        + f", weight {human.get('weight')})"
+        if human.get("used")
+        else "dispersal only (no human-mediated layer)"
+    )
+    acc = (
+        RasterLayer(
+            id="accessibility",
+            label="Accessibility (M)",
+            kind="continuous",
+            tile_url=_cog_tiles(
+                settings,
+                artifacts,
+                a["accessibility"],
+                "rescale=0,1&colormap_name=greens&nodata=-9999&resampling=nearest",
+            ),
+            legend=[LegendEntry(value=v, color=c, label=f"{v:.2f}") for v, c in ACCESSIBILITY_RAMP],
+            description=(
+                "The M of BAM: how reachable each cell is from established populations, 0–1 — "
+                f"negative-exponential dispersal kernel (mean {kernel:g} km) from the nearest "
+                f"native or introduced record, {human_txt}. Not climate-dependent."
+                if kernel is not None
+                else "The M of BAM: how reachable each cell is from established populations."
+            ),
+        )
+        if "accessibility" in a
+        else None
+    )
+    est = (
+        RasterLayer(
+            id="establishment",
+            label="Establishment likelihood",
+            kind="continuous",
+            tile_url=_cog_tiles(
+                settings,
+                artifacts,
+                a["establishment"],
+                "rescale=0,1&colormap_name=inferno&nodata=-9999&resampling=nearest",
+            ),
+            legend=[LegendEntry(value=v, color=c, label=f"{v:.2f}") for v, c in ESTABLISHMENT_RAMP],
+            description="Climatic suitability (A) × accessibility (M), 0–1: suitable and "
+            "reachable. Not invasion risk (biotic resistance, propagule pressure and impact "
+            "are not modelled) and not used by the severity index. The extrapolation (MESS) "
+            "caveats of suitability apply unchanged.",
+        )
+        if "establishment" in a
+        else None
+    )
+    return acc, est

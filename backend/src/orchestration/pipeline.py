@@ -136,6 +136,7 @@ from src.features.thinning import (
     environmental_thin,
     max_retention_thin,
 )
+from src.modeling.accessibility import AccessibilityConfig, accessibility_maps
 from src.modeling.crosscheck import climate_crosscheck
 from src.modeling.evaluation import auc, independent_evaluation
 from src.modeling.maxent_trainer import (
@@ -2091,6 +2092,8 @@ class SpeciesPipeline:
             taxon_key, version, proj.suitability, result.threshold, vdir
         )
         priority_path, priority_info = self._survey_priority(proj, result.threshold, effort, vdir)
+        # BAM "M": accessibility + establishment likelihood (separate products, not severity).
+        access_paths, access_info = self._accessibility(proj, info, stack, vdir)
 
         labels: pd.Series = info["labels"]
         years = pd.to_datetime(occ_valid["event_date"], errors="coerce").dt.year
@@ -2135,6 +2138,7 @@ class SpeciesPipeline:
                 {"change_previous": self.artifacts.relative_uri(change_path)} if change_path else {}
             ),
             **({"priority": self.artifacts.relative_uri(priority_path)} if priority_path else {}),
+            **{k: self.artifacts.relative_uri(path) for k, path in access_paths.items()},
             "scenarios": {
                 name: self._scenario_artifacts(out, (proj.suitability, result.threshold))
                 for name, out in proj.scenarios.items()
@@ -2195,6 +2199,7 @@ class SpeciesPipeline:
             },
             "study_region": region,
             "thinning": info.get("thinning"),
+            "accessibility": _access_lineage(access_info),
         }
         metrics: dict[str, Any] = {
             **{k: _finite(v) for k, v in result.cv_summary.items()},
@@ -2216,6 +2221,7 @@ class SpeciesPipeline:
             "inferred_absences": info.get("inferred_absences"),
             **({"change_previous": change_info} if change_info else {}),
             **({"survey_priority": priority_info} if priority_info else {}),
+            **({"accessibility": access_info} if access_info else {}),
             "n_cv_folds": len(result.folds),
             "folds": [
                 {**f.__dict__, "auc": _finite(f.auc), "tss": _finite(f.tss), "cbi": _finite(f.cbi)}
@@ -2278,6 +2284,7 @@ class SpeciesPipeline:
                     "n_records_annotated", 0
                 ),
                 "study_region": json.dumps(region["bbox"]) if region else "global",
+                **_access_params(access_info),
                 **{f"pkg_{k}": v for k, v in reproducibility["package_versions"].items()},
             },
             metrics={
@@ -2300,6 +2307,7 @@ class SpeciesPipeline:
                 proj.extrapolation,
                 *proj.diagnostics.values(),
                 *proj.products.values(),
+                *access_paths.values(),
             ],
         )
         self.repo.add_model_version(
@@ -2441,6 +2449,40 @@ class SpeciesPipeline:
             log.exception("Survey-priority layer failed")
             return None, {"status": "unavailable", "reason": f"{type(exc).__name__}: {exc}"}
         return path, {"status": "available", **summary}
+
+    # ======================================================== BAM accessibility (M)
+    def _accessibility(
+        self, proj: Any, info: dict[str, Any], stack: BioclimStack, vdir: Path
+    ) -> tuple[dict[str, Path], dict[str, Any] | None]:
+        """BAM "M" layer and establishment likelihood (suitability × accessibility) on the
+        projection grid, from the version's quality-filtered established-population records.
+        Separate products: they never feed the severity index. Never blocks publishing."""
+        s = self.settings
+        if not s.access_layer_enabled:
+            return {}, {"status": "disabled"}
+        occ: pd.DataFrame = info["occ_valid"]
+        labels: pd.Series = info["labels"]
+        try:
+            self.progress("suitability_raster", 0.9, "Accessibility (BAM M) + establishment")
+            out = accessibility_maps(
+                proj.suitability,
+                proj.zones,
+                occ["longitude"].to_numpy("float64"),
+                occ["latitude"].to_numpy("float64"),
+                labels.to_numpy(),
+                vdir,
+                AccessibilityConfig(
+                    kernel_km=s.access_kernel_km,
+                    human_layers=s.access_human_layers,
+                    human_weight=s.access_human_weight,
+                ),
+                bioclim_root=s.bioclim_root,
+                bioclim_version=stack.version,
+            )
+        except Exception as exc:  # a derived product never blocks publishing
+            log.exception("Accessibility layer failed")
+            return {}, {"status": "unavailable", "reason": f"{type(exc).__name__}: {exc}"}
+        return {"accessibility": out.accessibility, "establishment": out.establishment}, out.info
 
     # ======================================================== sampling effort
     def _effort_layer(
@@ -3025,6 +3067,28 @@ def scenario_unavailable_reason(missing: list[str]) -> str:
         f"uses {', '.join(missing)}, which the climate source does not provide for this future "
         "(present-climate only)"
     )
+
+
+def _access_lineage(info: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Parameters and components of the accessibility layer for the reproducibility record
+    (the summaries stay in metrics["accessibility"])."""
+    if not info:
+        return None
+    return {k: v for k, v in info.items() if k != "summary"}
+
+
+def _access_params(info: dict[str, Any] | None) -> dict[str, Any]:
+    """Flat MLflow params of the accessibility layer."""
+    if not info or info.get("status") != "available":
+        return {"access_status": (info or {}).get("status", "none")}
+    human = info["human_mediated"]
+    return {
+        "access_status": "available",
+        "access_components": ",".join(info["components"]),
+        "access_kernel_km": info["dispersal"]["kernel_km"],
+        "access_human_layers": ",".join(x["name"] for x in human["layers"]) or "none",
+        "access_human_weight": human["weight"],
+    }
 
 
 def _finite(v: Any) -> float | None:

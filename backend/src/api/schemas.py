@@ -9,7 +9,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from src.domain import JobKind, JobStatus, SpeciesStatus
+from src.domain import BAM_EXPLANATION, JobKind, JobStatus, SpeciesStatus
 
 RangeLabelT = Literal["native", "introduced", "unknown"]
 SourceT = Literal["GBIF", "iNaturalist"]
@@ -802,6 +802,10 @@ class ReproducibilityInfo(ApiModel):
     thinning: ThinningInfo | None = Field(
         None, description="Thinning method and result; absent for older versions (distance)"
     )
+    accessibility: AccessibilityInfo | None = Field(
+        None,
+        description="BAM M layer parameters and components; absent for older versions",
+    )
 
 
 class SamplingEffortOut(ApiModel):
@@ -1187,6 +1191,11 @@ class ModelVersionDetail(ModelVersionOut):
     sampling_effort: SamplingEffortOut | None = Field(
         None, description="Absent for versions trained before the effort layer existed"
     )
+    accessibility: AccessibilityInfo | None = Field(
+        None,
+        description="BAM M (accessibility) and establishment likelihood: parameters, "
+        "components and summaries; absent for versions trained before the layer existed",
+    )
 
 
 # -------------------------------------------------------- reference datasets
@@ -1372,6 +1381,11 @@ class LayerCaveats(ApiModel):
     confidence_label: Literal["standard", "lower"]
     transferability_caveat: str
     mess_required: bool = True
+    bam_explanation: str = Field(
+        BAM_EXPLANATION,
+        description="Why climatic suitability (A) is not establishment likelihood (A × M) "
+        "and neither is invasion risk",
+    )
 
 
 class LayerSet(ApiModel):
@@ -1411,6 +1425,14 @@ class LayerSet(ApiModel):
     hires_max_cells: int | None = None
     effort: RasterLayer | None = Field(
         None, description="Target-group sampling effort (log records per pixel)"
+    )
+    accessibility: RasterLayer | None = Field(
+        None, description="BAM M: accessibility from established populations, 0–1"
+    )
+    establishment: RasterLayer | None = Field(
+        None,
+        description="Establishment likelihood = climatic suitability × accessibility, 0–1; a "
+        "separate product (not invasion risk, not used by the severity index)",
     )
     reference: VectorLayer | None = Field(
         None, description="Evaluation-only reference records (uploads, GBIF absences)"
@@ -1844,3 +1866,68 @@ class SharedBiasOut(ApiModel):
     method: str
     reference: str
     use: str
+
+
+# ------------------------------------------------- BAM accessibility (M) + establishment
+class AccessibilityDispersalInfo(ApiModel):
+    kernel: Literal["negative_exponential"]
+    kernel_km: float = Field(description="Mean dispersal distance s of exp(−D / s)")
+    cutoff_km: float = Field(description="Distance beyond which the kernel is set to 0")
+    distance: str
+    sources: str
+    n_source_records: dict[str, int] = Field(description="Source records per effective label")
+    n_source_sites: int = Field(description="Source records de-duplicated to 0.01°")
+
+
+class AccessibilityHumanLayerInfo(ApiModel):
+    name: str
+    direction: Literal["increasing", "decreasing"]
+    transform: str
+    rescale_quantiles: list[float]
+    rescale_range: list[float]
+    citation: str | None = None
+    sha256: str | None = None
+
+
+class AccessibilityHumanInfo(ApiModel):
+    used: bool
+    weight: float = Field(description="w in M = 1 − (1 − d)(1 − w·h)")
+    combination: str
+    layers: list[AccessibilityHumanLayerInfo] = Field(default_factory=list)
+    skipped: list[dict[str, Any]] = Field(default_factory=list)
+    reason: str | None = Field(None, description="Why the human-mediated term is not used")
+
+
+class AccessibilitySummaryOut(ApiModel):
+    land_mean_accessibility: float | None = None
+    land_accessible_fraction: float | None = Field(
+        None, description="Share of land area with accessibility ≥ accessible_min"
+    )
+    land_mean_suitability: float | None = None
+    land_mean_establishment: float | None = None
+    candidate_mean_accessibility: float | None = None
+    candidate_accessible_fraction: float | None = Field(
+        None, description="Share of the candidate invasion zone with accessibility ≥ min"
+    )
+    candidate_mean_establishment: float | None = None
+
+
+class AccessibilityInfo(ApiModel):
+    """BAM "M" layer (modeling/accessibility.py). Never used by the severity index."""
+
+    status: Literal["available", "unavailable", "disabled"]
+    reason: str | None = None
+    framework: str | None = None
+    formula: str | None = None
+    establishment_formula: str | None = None
+    components: list[Literal["dispersal", "human_mediated"]] = Field(default_factory=list)
+    dispersal: AccessibilityDispersalInfo | None = None
+    human_mediated: AccessibilityHumanInfo | None = None
+    accessible_min: float | None = None
+    summary: AccessibilitySummaryOut | None = None
+    affects_severity: bool = False
+    note: str | None = None
+
+
+for _model in (ReproducibilityInfo, ModelVersionDetail, LayerSet, LayerCaveats):
+    _model.model_rebuild()

@@ -16,7 +16,8 @@ def test_bulletin_html_contains_all_sections(trained):  # noqa: F811
     html = BulletinGenerator(repo, artifacts, settings).render_html(TAXON_KEY, 1)
     for heading in (
         "Executive summary",
-        "Native range and suitability",
+        "Native range and climatic suitability (A)",
+        "Establishment likelihood (A × M)",
         "Global projection, candidate invasion zones and extrapolation",
         "Extrapolation diagnostics",
         "Severity index",
@@ -34,7 +35,7 @@ def test_bulletin_html_contains_all_sections(trained):  # noqa: F811
     for method in ("exDet", "MOP", "Shape", "AOA", "Mesgaran", "Meyer &amp; Pebesma"):
         assert method in html, method  # every diagnostic listed with its reference
     assert "NT1 &lt; 0 or NT2 &gt; 1" in html  # flag rules documented
-    assert html.count("data:image/png;base64,") == 6  # all figures embedded (+ consensus map)
+    assert html.count("data:image/png;base64,") == 7  # + consensus, establishment maps
     order = [
         html.index(f"<td>{c}</td>")
         for c in ("suitability", "climate analogy", "spread rate", "ecological impact prior")

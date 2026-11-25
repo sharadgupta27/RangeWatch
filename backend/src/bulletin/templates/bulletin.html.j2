@@ -42,9 +42,10 @@
 
 <!-- 3. Map panel 1 -->
 <section class="figure">
-  <h2>Native range and suitability</h2>
+  <h2>Native range and climatic suitability (A)</h2>
   <img src="{{ figures.native_map }}" alt="Native-range occurrence map">
-  <p class="caption">Occurrences by effective range label over continuous suitability; white
+  <p class="caption">Occurrences by effective range label over continuous climatic suitability
+    (the A of BAM: where the climate fits, not where the species will arrive); white
     contour = binarisation threshold ({{ m.threshold | num(3) }}, {{ m.threshold_rule }});
     dashed line = native-range polygon, {{ native_status }}.</p>
 </section>
@@ -55,8 +56,28 @@
   <img src="{{ figures.global_map }}" alt="Global projection map">
   <p class="caption">Hatched cells have MESS &lt; 0: at least one predictor lies outside the
     training range, so suitability there is an extrapolation and should be treated with low
-    confidence. {{ m.projection.extrapolation_area_km2 | num }} km² of land is extrapolated.</p>
+    confidence. {{ m.projection.extrapolation_area_km2 | num }} km² of land is extrapolated.
+    Zones are classified on climatic suitability (A) only.</p>
+  <p class="small">{{ bam_explanation }}</p>
 </section>
+
+{% if figures.establishment_map and access and access.status == 'available' %}
+<!-- 4a. BAM: establishment likelihood (suitability × accessibility) -->
+<section class="figure">
+  <h2>Establishment likelihood (A × M)</h2>
+  <img src="{{ figures.establishment_map }}" alt="Establishment likelihood map">
+  <p class="caption">Climatic suitability (A) × accessibility (M) from established
+    populations — suitable <em>and</em> reachable. This is not an invasion-risk map and does not
+    enter the severity index. Hatched cells have MESS &lt; 0: the suitability factor there is an
+    extrapolation, so the product is too.
+    {% if access.summary and access.summary.candidate_accessible_fraction is not none %}
+    {{ access.summary.candidate_accessible_fraction | pct }} of the candidate invasion zone has
+    accessibility ≥ {{ access.accessible_min }} (mean establishment likelihood there
+    {{ access.summary.candidate_mean_establishment | num(2) }}).{% endif %}
+    Methods: see footnote.</p>
+  <div class="caveat"><strong>Transferability caveat.</strong> {{ caveat }}</div>
+</section>
+{% endif %}
 
 {% if extrapolation %}
 <!-- 4b. Advanced extrapolation diagnostics -->
@@ -312,6 +333,21 @@
   <p><strong>Sampling effort.</strong> {{ effort.candidate_unsampled_fraction | pct }} of the
     candidate invasion zone and {{ effort.land_unsampled_fraction | pct }} of all land hold no GBIF
     record of the target group, so the absence of presences there carries no information.</p>
+  {% endif %}
+  {% if access and access.status == 'available' %}
+  {% set dsp = access.dispersal %}{% set hm = access.human_mediated %}
+  <p><strong>Accessibility and establishment (BAM).</strong> Accessibility M is the BAM
+    movement term (Soberón &amp; Peterson 2005): a negative-exponential dispersal kernel
+    d = exp(−D / {{ dsp.kernel_km | num }} km), D the great-circle distance from each cell to the
+    nearest established population ({{ dsp.n_source_sites | num }} sites from quality-filtered
+    native and introduced records; d set to 0 beyond {{ dsp.cutoff_km | num }} km).
+    {% if hm.used %}Human-mediated transport h is the mean of
+    {% for l in hm.layers %}{{ l.name | replace('_', ' ') }} ({{ l.direction }}, {{ l.transform }}){% if not loop.last %}, {% endif %}{% endfor %},
+    each rescaled to 0–1 between its 2nd and 98th land percentiles, and combined as
+    M = 1 − (1 − d)(1 − {{ hm.weight }}·h).{% else %}No human-mediated term was used
+    ({{ hm.reason }}), so M = d.{% endif %}
+    Establishment likelihood = climatic suitability × M. Both are separate products: the
+    severity index below does not use them.</p>
   {% endif %}
   <p><strong>Severity index.</strong> {{ severity_footnote }}</p>
   <table class="compact">

@@ -666,3 +666,81 @@ def write_binary(suitability: Path, threshold: float, path: Path) -> Path:
             overview_resampling="mode",
         )
     return path
+
+
+# ---------------------------------------------------------------------------
+# Bias layers read as grids (BAM "M" human-mediated accessibility, modeling/accessibility.py)
+# ---------------------------------------------------------------------------
+def registered_bias_layers(bioclim_root: Path, version: str) -> dict[str, dict[str, Any]]:
+    """Static bias layers registered for a version (`bioclim_store add-bias-layer`); {} when
+    the version has none or its metadata is missing."""
+    path = bioclim_root / version / METADATA_FILENAME
+    if not path.exists():
+        return {}
+    return dict(BioclimMetadata.load(path).bias_layers)
+
+
+def _bias_transform(arr: np.ndarray, entry: dict[str, Any]) -> np.ndarray:
+    arr = arr.astype("float64", copy=False)
+    if entry.get("transform", "none") == "log1p":
+        arr = np.log1p(np.clip(arr, 0, None))
+    return arr
+
+
+def bias_layer_quantiles(
+    bioclim_root: Path,
+    version: str,
+    name: str,
+    quantiles: Sequence[float],
+    max_width: int = 2160,
+) -> list[float]:
+    """Quantiles of a registered bias layer (after its registered transform) over the land
+    cells of a decimated read — the robust range used to rescale it to [0, 1]."""
+    entry = registered_bias_layers(bioclim_root, version)[name]
+    arr, _ = read_raster_overview(bioclim_root / version / entry["path"], max_width=max_width)
+    values = _bias_transform(arr, entry)
+    values = values[np.isfinite(values)]
+    if not values.size:
+        return [float("nan")] * len(quantiles)
+    return [float(q) for q in np.quantile(values, list(quantiles))]
+
+
+@contextmanager
+def bias_layer_on_grid(
+    bioclim_root: Path,
+    version: str,
+    name: str,
+    transform: Affine,
+    width: int,
+    height: int,
+    crs: Any = "EPSG:4326",
+) -> Iterator[Any]:
+    """A registered bias layer aligned to another grid (e.g. a model's projection grid, which
+    may be a regional subset): yields `read(window) -> float64` with the registered transform
+    applied and NaN on nodata. Nearest-neighbour warping when the grids differ."""
+    entry = registered_bias_layers(bioclim_root, version)[name]
+    with rasterio.open(bioclim_root / version / entry["path"]) as src:
+        same = (src.height, src.width) == (height, width) and src.transform.almost_equals(transform)
+        with ExitStack() as es:
+            ds = (
+                src
+                if same
+                else es.enter_context(
+                    WarpedVRT(
+                        src,
+                        crs=crs,
+                        transform=transform,
+                        width=width,
+                        height=height,
+                        resampling=Resampling.nearest,
+                        src_nodata=src.nodata,
+                        nodata=src.nodata,
+                    )
+                )
+            )
+
+            def read(window: Window) -> np.ndarray:
+                raw = _default_mask(ds.read(1, window=window), ds.nodata)
+                return _bias_transform(raw, entry)
+
+            yield read
