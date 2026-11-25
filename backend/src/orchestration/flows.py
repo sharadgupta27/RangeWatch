@@ -181,3 +181,12 @@ def benchmark_flow(request: dict[str, Any], job_id: str | None = None) -> dict[s
     pipeline = build_pipeline(progress=job_progress(job_id))
     report = run_and_store(pipeline, request)
     return {"benchmark_id": report["benchmark_id"], "best_variant": report["best_variant"]}
+
+
+@flow(name="as-of-backtest")
+def backtest_flow(request: dict[str, Any], job_id: str | None = None) -> dict[str, Any]:
+    """RQ1: as-of backtest of model-update policies (static / fixed / trigger)."""
+    from src.orchestration.backtest import run_backtest
+
+    report = run_backtest(build_pipeline(progress=job_progress(job_id)), request)
+    return {"backtest_id": report["backtest_id"], "summary": report["summary"]}

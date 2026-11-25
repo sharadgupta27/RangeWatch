@@ -56,12 +56,35 @@ class MlflowModelRegistry:
             log.warning("MLflow model registration skipped: %s", exc)
         return run_id
 
+    def log_backtest_run(
+        self,
+        experiment: str,
+        run_name: str,
+        params: dict[str, Any],
+        metrics: dict[str, float],
+        tags: dict[str, str],
+        artifact_paths: list[Path],
+    ) -> str | None:
+        """An as-of backtest run in its own experiment: never a model version, never
+        registered in the model registry."""
+        mlflow = self._mlflow
+        mlflow.set_experiment(experiment)
+        with mlflow.start_run(run_name=run_name) as run:
+            mlflow.log_params({k: str(v)[:500] for k, v in params.items()})
+            mlflow.log_metrics({k: float(v) for k, v in metrics.items() if v == v})
+            mlflow.set_tags(tags)
+            for p in artifact_paths:
+                if p.exists():
+                    mlflow.log_artifact(str(p))
+            return str(run.info.run_id)
+
 
 class NullModelRegistry:
     """Used in tests / when MLflow is intentionally disabled."""
 
     def __init__(self) -> None:
         self.logged: list[dict[str, Any]] = []
+        self.backtests: list[dict[str, Any]] = []
 
     def log_model_version(
         self,
@@ -76,6 +99,26 @@ class NullModelRegistry:
             {
                 "taxon_key": taxon_key,
                 "model_version": model_version,
+                "params": params,
+                "metrics": metrics,
+                "tags": tags,
+            }
+        )
+        return None
+
+    def log_backtest_run(
+        self,
+        experiment: str,
+        run_name: str,
+        params: dict[str, Any],
+        metrics: dict[str, float],
+        tags: dict[str, str],
+        artifact_paths: list[Path],
+    ) -> str | None:
+        self.backtests.append(
+            {
+                "experiment": experiment,
+                "run_name": run_name,
                 "params": params,
                 "metrics": metrics,
                 "tags": tags,

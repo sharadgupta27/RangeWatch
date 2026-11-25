@@ -269,6 +269,27 @@ class Decision(StrEnum):
     RETRAINED = "retrained"
 
 
+def outside_envelope_mask(suitability: np.ndarray, threshold: float) -> np.ndarray:
+    """Records the current model classifies as unsuitable (NaN = off the climate grid)."""
+    suit = np.asarray(suitability, dtype="float64")
+    return ~np.isnan(suit) & (suit < threshold)
+
+
+def delta_retrain_reason(
+    n_new: int, prev_total: int, outside: bool, delta_fraction: float
+) -> str | None:
+    """The reviewed retrain rule on a delta of `n_new` stored records (CLAUDE.md contract):
+    retrain when the delta exceeds `delta_fraction` of the previous total, or when new records
+    fall outside the suitability envelope. Returns the trigger text, or None (minor update).
+    Shared by the pipeline and the as-of backtest's replay (orchestration/backtest.py)."""
+    ratio = n_new / prev_total if prev_total else float("inf")
+    if ratio > delta_fraction:
+        return f"delta {n_new} records ({ratio:.1%} > {delta_fraction:.0%})"
+    if outside:
+        return "new records outside suitability envelope"
+    return None
+
+
 @dataclass
 class PipelineOutcome:
     taxon_key: int
@@ -367,20 +388,11 @@ class SpeciesPipeline:
 
         ratio = n_new / prev_total if prev_total else float("inf")
         outside = self.delta_outside_suitability_envelope(species, delta)
-        if (
-            ratio > self.settings.retrain_delta_fraction
-            or outside
-            or self._needs_training(species, force_retrain)
-        ):
-            trigger = (
-                f"delta {n_new} records ({ratio:.1%} > {self.settings.retrain_delta_fraction:.0%})"
-                if ratio > self.settings.retrain_delta_fraction
-                else (
-                    "new records outside suitability envelope"
-                    if outside
-                    else self._trigger(species, force_retrain)
-                )
-            )
+        reason = delta_retrain_reason(
+            n_new, prev_total, outside, self.settings.retrain_delta_fraction
+        )
+        if reason is not None or self._needs_training(species, force_retrain):
+            trigger = reason or self._trigger(species, force_retrain)
             out = self._train_if_confirmed(taxon_key, trigger=trigger)
             out.n_new_records = n_new
             if out.decision == Decision.TRAINED:
@@ -671,7 +683,7 @@ class SpeciesPipeline:
         if res is None:
             return False
         suit, threshold, classes = res
-        outside = ~np.isnan(suit) & (suit < threshold)
+        outside = outside_envelope_mask(suit, threshold)
         if self.settings.retrain_trigger_mode == "effort_aware":
             outside &= classes != "discovery"
         return int(outside.sum()) >= self.settings.envelope_min_outside_points

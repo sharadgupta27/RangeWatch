@@ -19,6 +19,7 @@ import type { paths } from './schema'
 import type {
   AlertSubscriptionIn,
   AnnotationIn,
+  BacktestRequest,
   BatchRunRequest,
   BenchmarkRequest,
   DatasetUploadFields,
@@ -57,6 +58,7 @@ export const qk = {
   exports: (k: number, v: number) => ['species', k, 'models', v, 'exports'] as const,
   me: () => ['me'] as const,
   benchmark: () => ['validation', 'benchmark'] as const,
+  backtest: () => ['validation', 'backtest'] as const,
   lists: () => ['lists'] as const,
   listSpecies: (listId: string) => ['species', 'list', { listId }] as const,
   modelCard: (k: number, v: number) => ['species', k, 'models', v, 'model-card'] as const,
@@ -770,6 +772,42 @@ export function useBenchmarkJob() {
       const jobs = unwrap(await api.GET('/jobs', { params: { query: { limit: 50 } } }))
       const job = jobs.find((j) => j.kind === 'benchmark') ?? null
       if (job && !isActiveJob(job)) void qc.invalidateQueries({ queryKey: qk.benchmark() })
+      return job
+    },
+    refetchInterval: (q) => (isActiveJob(q.state.data ?? undefined) ? 3_000 : 60_000),
+  })
+}
+
+// ------------------------------------------------------------ as-of backtest (RQ1)
+export function useBacktestReport() {
+  return useQuery({
+    queryKey: qk.backtest(),
+    queryFn: async () => {
+      const res = await api.GET('/validation/backtest')
+      if (res.response.status === 404) return null
+      return unwrap(res)
+    },
+  })
+}
+
+export function useRunBacktest() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async (body: BacktestRequest) =>
+      unwrap(await api.POST('/validation/backtest', { body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['jobs', 'validation'] }),
+  })
+}
+
+/** Latest backtest job; refreshes the report when it finishes. */
+export function useBacktestJob() {
+  const qc = useQueryClient()
+  return useQuery({
+    queryKey: ['jobs', 'validation', 'backtest'],
+    queryFn: async () => {
+      const jobs = unwrap(await api.GET('/jobs', { params: { query: { limit: 50 } } }))
+      const job = jobs.find((j) => j.kind === 'backtest') ?? null
+      if (job && !isActiveJob(job)) void qc.invalidateQueries({ queryKey: qk.backtest() })
       return job
     },
     refetchInterval: (q) => (isActiveJob(q.state.data ?? undefined) ? 3_000 : 60_000),

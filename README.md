@@ -435,6 +435,36 @@ California scores 24 % suitable against the 25 % bar — the check box spans the
 Sierra, while the plant is strictly coastal. The region was left as defined rather than tuned
 after seeing the result; a coast-hugging outline would be the principled fix.
 
+### As-of backtest of update policies (RQ1)
+
+```bash
+docker compose run --rm worker python -m src.orchestration.backtest run --species 2925303 \
+    --cutoffs 2005 2010 2015 2020          # or POST /api/validation/backtest, or the Validation page
+```
+
+Does updating a model forecast range expansion better than a static one, and do the
+extrapolation diagnostics predict where forecasts fail? For each cutoff year the records with
+`event_date` year ≤ cutoff (undated records are excluded and counted) are fitted with the
+production training code (quality tests, annotations, range labels, Model A/B, thinning, spatial
+block CV). The GBIF target-group background asks the map API for `year=…,cutoff`. If that fails,
+the usual uniform-buffer fallback is used and the reason logged. Three policies are replayed over
+the cutoffs:
+**static** (trained once), **fixed** (retrained at every cutoff) and **trigger** (the production
+retrain rule, `delta_retrain_reason`, with the production threshold). Each model is scored on the
+records after its cutoff, both up to the next cutoff and for all later years. The scores are
+AUC and CBI against one shared buffered background, sensitivity at the model's logged
+threshold, and the **new-cell detection rate**: the share of grid cells first occupied after the
+cutoff that the model predicted suitable. Omission in those new cells is split by MESS < 0 and
+by the majority extrapolation consensus. Each policy's retrain count is reported next to its
+skill.
+
+The backtest reads the repository through a read-only view. It never changes `species_registry`,
+model versions or occurrences. Reports go to `artifacts/backtests/*.json`
+(`GET /api/validation/backtest`) and to the separate MLflow experiment `backtest`, where nothing
+is registered. Caveats are shown with the results: the transferability caveat, as-of by
+observation date rather than publication date, and range labels and annotations taken from
+current knowledge.
+
 ### Re-sync
 
 **Re-sync all** on the species page (`full_resync: true`) re-fetches every record rather than

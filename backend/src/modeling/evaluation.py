@@ -751,3 +751,68 @@ def schoeners_d(a: np.ndarray, b: np.ndarray) -> float:
     if a.sum() <= 0 or b.sum() <= 0:
         return float("nan")
     return float(1 - 0.5 * np.abs(a / a.sum() - b / b.sum()).sum())
+
+
+# ---------------------------------------------------------------------------
+# Forecast skill of as-of models on later records (backtesting, RQ1)
+# ---------------------------------------------------------------------------
+# A model trained on the records known at a cutoff is scored on the records observed after
+# it. AUC/CBI use a background (no true absences); sensitivity and the new-cell detection rate
+# are threshold-based and need no background. Fewer than MIN_FORECAST_PRESENCES evaluation
+# presences give no AUC/CBI (too noisy to report).
+MIN_FORECAST_PRESENCES = 5
+
+
+def sensitivity_at_threshold(presence_pred: np.ndarray, threshold: float) -> float:
+    """Share of (finite) presence predictions at or above `threshold` (1 − omission rate);
+    NaN when there are none."""
+    p = np.asarray(presence_pred, dtype="float64")
+    p = p[np.isfinite(p)]
+    return float(np.mean(p >= threshold)) if p.size else float("nan")
+
+
+def new_cell_detection_rate(new_cell_pred: np.ndarray, threshold: float) -> float:
+    """Share of newly occupied grid cells (records after the cutoff, none at or before it)
+    that the as-of model predicted suitable — its sensitivity on range-expansion cells."""
+    return sensitivity_at_threshold(new_cell_pred, threshold)
+
+
+def forecast_skill(
+    presence_pred: np.ndarray, background_pred: np.ndarray, threshold: float
+) -> dict[str, float | int | None]:
+    """AUC (later presences vs background), CBI and sensitivity at the model's threshold."""
+    p = np.asarray(presence_pred, dtype="float64")
+    b = np.asarray(background_pred, dtype="float64")
+    p, b = p[np.isfinite(p)], b[np.isfinite(b)]
+    enough = p.size >= MIN_FORECAST_PRESENCES and b.size > 0
+    return {
+        "n_presences": int(p.size),
+        "auc": _finite_or_none(auc(p, b)) if enough else None,
+        "cbi": _finite_or_none(continuous_boyce_index(p, b)) if enough else None,
+        "sensitivity": _finite_or_none(sensitivity_at_threshold(p, threshold)) if p.size else None,
+    }
+
+
+def omission_by_extrapolation(
+    pred: np.ndarray, threshold: float, extrapolated: np.ndarray
+) -> dict[str, float | int | None]:
+    """Do extrapolation diagnostics predict where forecasts fail? Omission rate (predicted
+    unsuitable although later occupied) of cells inside vs outside the flagged extrapolation,
+    and their ratio (> 1: omissions concentrate where the model extrapolated)."""
+    p = np.asarray(pred, dtype="float64")
+    flag = np.asarray(extrapolated, dtype=bool)
+    ok = np.isfinite(p)
+    p, flag = p[ok], flag[ok]
+    omitted = p < threshold
+
+    def rate(mask: np.ndarray) -> float | None:
+        return round(float(omitted[mask].mean()), 4) if mask.any() else None
+
+    inside, outside = rate(flag), rate(~flag)
+    return {
+        "n_extrapolated": int(flag.sum()),
+        "n_not_extrapolated": int((~flag).sum()),
+        "omission_extrapolated": inside,
+        "omission_not_extrapolated": outside,
+        "omission_ratio": (round(inside / outside, 4) if inside is not None and outside else None),
+    }

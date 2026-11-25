@@ -1025,6 +1025,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/validation/backtest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Latest Backtest
+         * @description Latest as-of backtest: static vs fixed vs trigger-replay update policies, scored on the
+         *     records observed after each cutoff (research artifact; never a production model).
+         */
+        get: operations["getBacktestReport"];
+        put?: never;
+        /** Run Backtest */
+        post: operations["runBacktest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1300,6 +1322,249 @@ export interface components {
              * @description Bias covariate that replaced the target-group background (bias modelled explicitly; background uniform in the buffer)
              */
             bias_covariate_override?: string | null;
+        };
+        /** BacktestExtrapolation */
+        BacktestExtrapolation: {
+            /** @description Newly occupied cells with MESS < 0 */
+            mess: components["schemas"]["BacktestOmission"];
+            /** @description Newly occupied cells flagged by a majority of the five diagnostics */
+            consensus?: components["schemas"]["BacktestOmission"] | null;
+        };
+        /** BacktestMetrics */
+        BacktestMetrics: {
+            /**
+             * Window
+             * @description (after, up to] in years; null = open
+             */
+            window: (number | null)[];
+            /** N Records */
+            n_records: number;
+            /** N Cells */
+            n_cells: number;
+            /** N Presences */
+            n_presences: number;
+            /** Auc */
+            auc?: number | null;
+            /** Cbi */
+            cbi?: number | null;
+            /**
+             * Sensitivity
+             * @description At the model's logged threshold
+             */
+            sensitivity?: number | null;
+            /** N New Cells */
+            n_new_cells: number;
+            /**
+             * New Cell Detection Rate
+             * @description Share of newly occupied cells predicted suitable
+             */
+            new_cell_detection_rate?: number | null;
+            extrapolation?: components["schemas"]["BacktestExtrapolation"] | null;
+        };
+        /** BacktestModel */
+        BacktestModel: {
+            /** Cutoff */
+            cutoff: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "trained" | "skipped";
+            /** Reason */
+            reason?: string | null;
+            /** N Records As Of */
+            n_records_as_of: number;
+            /** Config Overrides */
+            config_overrides?: {
+                [key: string]: unknown;
+            } | null;
+            /** Model Type */
+            model_type?: ("A" | "B") | null;
+            /** N Presences */
+            n_presences?: number | null;
+            /** N Background */
+            n_background?: number | null;
+            /** Threshold */
+            threshold?: number | null;
+            /** Threshold Rule */
+            threshold_rule?: string | null;
+            /** Feature Classes */
+            feature_classes?: string | null;
+            /** Beta Multiplier */
+            beta_multiplier?: number | null;
+            /** Cv Auc Mean */
+            cv_auc_mean?: number | null;
+            /** Cv Cbi Mean */
+            cv_cbi_mean?: number | null;
+            /** Background Method */
+            background_method?: string | null;
+            /** Background Fallback Reason */
+            background_fallback_reason?: string | null;
+            /** Effort Queries */
+            effort_queries?: {
+                [key: string]: unknown;
+            }[];
+            /** Seeds */
+            seeds?: {
+                [key: string]: number;
+            };
+            /** Predictors */
+            predictors?: string[];
+        };
+        /** BacktestOmission */
+        BacktestOmission: {
+            /** N Extrapolated */
+            n_extrapolated: number;
+            /** N Not Extrapolated */
+            n_not_extrapolated: number;
+            /** Omission Extrapolated */
+            omission_extrapolated?: number | null;
+            /** Omission Not Extrapolated */
+            omission_not_extrapolated?: number | null;
+            /**
+             * Omission Ratio
+             * @description > 1: omissions concentrate where the model extrapolated
+             */
+            omission_ratio?: number | null;
+        };
+        /** BacktestPolicy */
+        BacktestPolicy: {
+            /**
+             * Policy
+             * @enum {string}
+             */
+            policy: "static" | "fixed" | "trigger";
+            /** Steps */
+            steps: components["schemas"]["BacktestStep"][];
+            /** N Retrains */
+            n_retrains: number;
+            /** Retrain Cutoffs */
+            retrain_cutoffs: number[];
+            /** Mean Auc Next */
+            mean_auc_next?: number | null;
+            /** Mean Cbi Next */
+            mean_cbi_next?: number | null;
+            /** Mean Sensitivity Next */
+            mean_sensitivity_next?: number | null;
+            /** Mean New Cell Detection Next */
+            mean_new_cell_detection_next?: number | null;
+            /** Mean Omission Mess Extrapolated */
+            mean_omission_mess_extrapolated?: number | null;
+            /** Mean Omission Mess Not Extrapolated */
+            mean_omission_mess_not_extrapolated?: number | null;
+        };
+        /** BacktestPolicySummary */
+        BacktestPolicySummary: {
+            /**
+             * Policy
+             * @enum {string}
+             */
+            policy: "static" | "fixed" | "trigger";
+            /** N Species */
+            n_species: number;
+            /** Total Retrains */
+            total_retrains: number;
+            /** Mean Auc Next */
+            mean_auc_next?: number | null;
+            /** Mean Cbi Next */
+            mean_cbi_next?: number | null;
+            /** Mean Sensitivity Next */
+            mean_sensitivity_next?: number | null;
+            /** Mean New Cell Detection Next */
+            mean_new_cell_detection_next?: number | null;
+            /** Mean Omission Mess Extrapolated */
+            mean_omission_mess_extrapolated?: number | null;
+            /** Mean Omission Mess Not Extrapolated */
+            mean_omission_mess_not_extrapolated?: number | null;
+        };
+        /** BacktestReport */
+        BacktestReport: {
+            /** Backtest Id */
+            backtest_id: string;
+            /**
+             * Created Ts
+             * Format: date-time
+             */
+            created_ts: string;
+            request: components["schemas"]["BacktestRequest"];
+            /** Trigger Rule */
+            trigger_rule: {
+                [key: string]: unknown;
+            };
+            /** Species */
+            species: components["schemas"]["BacktestSpecies"][];
+            /** Summary */
+            summary: components["schemas"]["BacktestPolicySummary"][];
+            /** Caveats */
+            caveats: string[];
+            /** Transferability Caveat */
+            transferability_caveat: string;
+        };
+        /** BacktestRequest */
+        BacktestRequest: {
+            /** Taxon Keys */
+            taxon_keys: number[];
+            /**
+             * Cutoffs
+             * @description Cutoff years: models see records with event_date year <= cutoff
+             */
+            cutoffs?: number[];
+            /** Policies */
+            policies?: ("static" | "fixed" | "trigger")[];
+            /**
+             * Tune
+             * @description Override hyper-parameter tuning (null = the deployment's setting)
+             */
+            tune?: boolean | null;
+        };
+        /** BacktestSpecies */
+        BacktestSpecies: {
+            /** Taxon Key */
+            taxon_key: number;
+            /** Scientific Name */
+            scientific_name?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "evaluated" | "no_model" | "skipped" | "error";
+            /** Reason */
+            reason?: string | null;
+            /** N Records Total */
+            n_records_total?: number | null;
+            /** N Undated Excluded */
+            n_undated_excluded?: number | null;
+            /** N Dated Clean */
+            n_dated_clean?: number | null;
+            /** Latest Record Year */
+            latest_record_year?: number | null;
+            /** Bioclim Version */
+            bioclim_version?: string | null;
+            /** Evaluation Background */
+            evaluation_background?: {
+                [key: string]: unknown;
+            } | null;
+            /** Models */
+            models?: components["schemas"]["BacktestModel"][];
+            /** Policies */
+            policies?: components["schemas"]["BacktestPolicy"][];
+        };
+        /** BacktestStep */
+        BacktestStep: {
+            /** Cutoff */
+            cutoff: number;
+            /**
+             * Model Cutoff
+             * @description Cutoff of the model in use
+             */
+            model_cutoff?: number | null;
+            /** Retrained */
+            retrained: boolean;
+            /** Decision */
+            decision: string;
+            /** @description Records up to the next cutoff */
+            next?: components["schemas"]["BacktestMetrics"] | null;
+            all_later?: components["schemas"]["BacktestMetrics"] | null;
         };
         /** BatchRunRequest */
         BatchRunRequest: {
@@ -2290,7 +2555,7 @@ export interface components {
          * JobKind
          * @enum {string}
          */
-        JobKind: "pipeline" | "bulletin" | "scenarios" | "validation" | "crosscheck" | "hires" | "evaluation" | "benchmark" | "batch" | "target_groups" | "shared_bias" | "predictor_sets";
+        JobKind: "pipeline" | "bulletin" | "scenarios" | "validation" | "crosscheck" | "hires" | "evaluation" | "benchmark" | "batch" | "target_groups" | "shared_bias" | "predictor_sets" | "backtest";
         /** JobOut */
         JobOut: {
             /**
@@ -6591,6 +6856,59 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["BenchmarkRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getBacktestReport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BacktestReport"];
+                };
+            };
+        };
+    };
+    runBacktest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BacktestRequest"];
             };
         };
         responses: {

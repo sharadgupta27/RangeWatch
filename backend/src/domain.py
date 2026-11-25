@@ -202,6 +202,7 @@ class JobKind(StrEnum):
     TARGET_GROUPS = "target_groups"
     SHARED_BIAS = "shared_bias"
     PREDICTOR_SETS = "predictor_sets"
+    BACKTEST = "backtest"
 
 
 @dataclass(frozen=True, slots=True)

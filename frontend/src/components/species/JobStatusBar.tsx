@@ -23,6 +23,7 @@ const STAGE_LABEL: Record<string, string> = {
   target_groups: 'Refitting with alternative target groups',
   shared_bias: 'Estimating the shared observer bias',
   predictor_sets: 'Refitting candidate predictor sets',
+  backtest: 'Fitting as-of models and replaying update policies',
   done: 'Finishing',
 }
 
@@ -39,6 +40,7 @@ const KIND_LABEL: Record<JobOut['kind'], string> = {
   target_groups: 'Target-group comparison',
   shared_bias: 'Shared bias estimate',
   predictor_sets: 'Predictor-set comparison',
+  backtest: 'As-of backtest',
 }
 
 /** Live progress for the latest job (SSE stream, or polling while the stream is down). */

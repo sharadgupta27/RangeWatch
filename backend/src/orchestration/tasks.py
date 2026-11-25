@@ -202,3 +202,10 @@ def estimate_shared_bias(job_id: str, taxon_key: int) -> dict:
     from src.orchestration.flows import shared_bias_flow
 
     return _run_job(job_id, shared_bias_flow, taxon_key=taxon_key, job_id=job_id)
+
+
+@celery_app.task(name="sdm.run_backtest")
+def run_backtest(job_id: str, request: dict) -> dict:
+    from src.orchestration.flows import backtest_flow
+
+    return _run_job(job_id, backtest_flow, request=request, job_id=job_id)

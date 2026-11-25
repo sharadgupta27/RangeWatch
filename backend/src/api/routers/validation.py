@@ -11,13 +11,15 @@ from src.api.auth import Analyst
 from src.api.converters import job_out
 from src.api.deps import JobQueue, artifacts_dep, queue_dep, repository_dep
 from src.api.schemas import (
+    BacktestReport,
+    BacktestRequest,
     BenchmarkReport,
     BenchmarkRequest,
     JobOut,
     ValidationReport,
     ValidationRunRequest,
 )
-from src.domain import Job, JobKind
+from src.domain import Job, JobKind, utcnow
 from src.persistence.artifact_store import ArtifactStore
 from src.persistence.repository import Repository
 
@@ -80,4 +82,40 @@ def run_benchmark(
         raise HTTPException(422, "bias 'gbif_effort' needs target_group_key")
     job = repo.create_job(Job(kind=JobKind.BENCHMARK, taxon_key=None, message="Queued"))
     queue.enqueue_benchmark(str(job.job_id), body.model_dump())
+    return job_out(job)
+
+
+# ------------------------------------------------------- as-of backtest (RQ1)
+@router.get("/backtest", response_model=BacktestReport, operation_id="getBacktestReport")
+def latest_backtest(
+    artifacts: Annotated[ArtifactStore, Depends(artifacts_dep)],
+) -> BacktestReport:
+    """Latest as-of backtest: static vs fixed vs trigger-replay update policies, scored on the
+    records observed after each cutoff (research artifact; never a production model)."""
+    path = artifacts.local_path("backtests/latest.json")
+    if not path.exists():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No backtest has run yet")
+    return BacktestReport.model_validate(json.loads(path.read_text(encoding="utf-8")))
+
+
+@router.post(
+    "/backtest",
+    response_model=JobOut,
+    status_code=status.HTTP_202_ACCEPTED,
+    operation_id="runBacktest",
+    dependencies=[Analyst],
+)
+def run_backtest(
+    body: BacktestRequest,
+    repo: Annotated[Repository, Depends(repository_dep)],
+    queue: Annotated[JobQueue, Depends(queue_dep)],
+) -> JobOut:
+    unknown = [k for k in body.taxon_keys if repo.get_species(k) is None]
+    if unknown:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"Species not in the registry: {unknown}")
+    this_year = utcnow().year
+    if any(c < 1700 or c >= this_year for c in body.cutoffs):
+        raise HTTPException(422, f"cutoff years must lie in 1700..{this_year - 1}")
+    job = repo.create_job(Job(kind=JobKind.BACKTEST, taxon_key=None, message="Queued"))
+    queue.enqueue_backtest(str(job.job_id), body.model_dump())
     return job_out(job)

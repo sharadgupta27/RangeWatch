@@ -1844,3 +1844,138 @@ class SharedBiasOut(ApiModel):
     method: str
     reference: str
     use: str
+
+
+# ===================================================== as-of backtest (RQ1)
+# Kept as one separate block to ease merging with parallel edits of this module.
+BacktestPolicyT = Literal["static", "fixed", "trigger"]
+
+
+class BacktestRequest(ApiModel):
+    taxon_keys: list[int] = Field(min_length=1, max_length=25)
+    cutoffs: list[int] = Field(
+        default_factory=lambda: [2005, 2010, 2015, 2020],
+        min_length=1,
+        max_length=12,
+        description="Cutoff years: models see records with event_date year <= cutoff",
+    )
+    policies: list[BacktestPolicyT] = Field(
+        default_factory=lambda: ["static", "fixed", "trigger"], min_length=1
+    )
+    tune: bool | None = Field(
+        None, description="Override hyper-parameter tuning (null = the deployment's setting)"
+    )
+
+
+class BacktestOmission(ApiModel):
+    n_extrapolated: int
+    n_not_extrapolated: int
+    omission_extrapolated: float | None = None
+    omission_not_extrapolated: float | None = None
+    omission_ratio: float | None = Field(
+        None, description="> 1: omissions concentrate where the model extrapolated"
+    )
+
+
+class BacktestExtrapolation(ApiModel):
+    mess: BacktestOmission = Field(description="Newly occupied cells with MESS < 0")
+    consensus: BacktestOmission | None = Field(
+        None, description="Newly occupied cells flagged by a majority of the five diagnostics"
+    )
+
+
+class BacktestMetrics(ApiModel):
+    window: list[int | None] = Field(description="(after, up to] in years; null = open")
+    n_records: int
+    n_cells: int
+    n_presences: int
+    auc: float | None = None
+    cbi: float | None = None
+    sensitivity: float | None = Field(None, description="At the model's logged threshold")
+    n_new_cells: int
+    new_cell_detection_rate: float | None = Field(
+        None, description="Share of newly occupied cells predicted suitable"
+    )
+    extrapolation: BacktestExtrapolation | None = None
+
+
+class BacktestStep(ApiModel):
+    cutoff: int
+    model_cutoff: int | None = Field(None, description="Cutoff of the model in use")
+    retrained: bool
+    decision: str
+    next: BacktestMetrics | None = Field(None, description="Records up to the next cutoff")
+    all_later: BacktestMetrics | None = None
+
+
+class BacktestPolicy(ApiModel):
+    policy: BacktestPolicyT
+    steps: list[BacktestStep]
+    n_retrains: int
+    retrain_cutoffs: list[int]
+    mean_auc_next: float | None = None
+    mean_cbi_next: float | None = None
+    mean_sensitivity_next: float | None = None
+    mean_new_cell_detection_next: float | None = None
+    mean_omission_mess_extrapolated: float | None = None
+    mean_omission_mess_not_extrapolated: float | None = None
+
+
+class BacktestModel(ApiModel):
+    cutoff: int
+    status: Literal["trained", "skipped"]
+    reason: str | None = None
+    n_records_as_of: int
+    config_overrides: dict[str, Any] | None = None
+    model_type: ModelTypeT | None = None
+    n_presences: int | None = None
+    n_background: int | None = None
+    threshold: float | None = None
+    threshold_rule: str | None = None
+    feature_classes: str | None = None
+    beta_multiplier: float | None = None
+    cv_auc_mean: float | None = None
+    cv_cbi_mean: float | None = None
+    background_method: str | None = None
+    background_fallback_reason: str | None = None
+    effort_queries: list[dict[str, Any]] = Field(default_factory=list)
+    seeds: dict[str, int] = Field(default_factory=dict)
+    predictors: list[str] = Field(default_factory=list)
+
+
+class BacktestSpecies(ApiModel):
+    taxon_key: int
+    scientific_name: str | None = None
+    status: Literal["evaluated", "no_model", "skipped", "error"]
+    reason: str | None = None
+    n_records_total: int | None = None
+    n_undated_excluded: int | None = None
+    n_dated_clean: int | None = None
+    latest_record_year: int | None = None
+    bioclim_version: str | None = None
+    evaluation_background: dict[str, Any] | None = None
+    models: list[BacktestModel] = Field(default_factory=list)
+    policies: list[BacktestPolicy] = Field(default_factory=list)
+
+
+class BacktestPolicySummary(ApiModel):
+    policy: BacktestPolicyT
+    n_species: int
+    total_retrains: int
+    mean_auc_next: float | None = None
+    mean_cbi_next: float | None = None
+    mean_sensitivity_next: float | None = None
+    mean_new_cell_detection_next: float | None = None
+    mean_omission_mess_extrapolated: float | None = None
+    mean_omission_mess_not_extrapolated: float | None = None
+
+
+class BacktestReport(ApiModel):
+    backtest_id: str
+    created_ts: datetime
+    request: BacktestRequest
+    trigger_rule: dict[str, Any]
+    species: list[BacktestSpecies]
+    summary: list[BacktestPolicySummary]
+    caveats: list[str]
+    transferability_caveat: str

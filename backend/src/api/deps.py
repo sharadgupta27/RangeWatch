@@ -29,6 +29,7 @@ class JobQueue(Protocol):
     def enqueue_predictor_sets(
         self, job_id: str, taxon_key: int, sets: list[dict] | None
     ) -> None: ...
+    def enqueue_backtest(self, job_id: str, request: dict) -> None: ...
     def revoke(self, job_id: str) -> None: ...
 
 
@@ -110,6 +111,9 @@ class CeleryJobQueue:
             "sdm.compare_predictor_sets",
             kwargs={"job_id": job_id, "taxon_key": taxon_key, "sets": sets},
         )
+
+    def enqueue_backtest(self, job_id: str, request: dict) -> None:
+        self._send("sdm.run_backtest", kwargs={"job_id": job_id, "request": request})
 
 
 class TaxonSearch(Protocol):

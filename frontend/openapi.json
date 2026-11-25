@@ -3141,6 +3141,67 @@
           }
         }
       }
+    },
+    "/validation/backtest": {
+      "get": {
+        "tags": [
+          "validation"
+        ],
+        "summary": "Latest Backtest",
+        "description": "Latest as-of backtest: static vs fixed vs trigger-replay update policies, scored on the\nrecords observed after each cutoff (research artifact; never a production model).",
+        "operationId": "getBacktestReport",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BacktestReport"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "validation"
+        ],
+        "summary": "Run Backtest",
+        "operationId": "runBacktest",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BacktestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -3749,6 +3810,872 @@
           "buffer_km"
         ],
         "title": "BackgroundInfo"
+      },
+      "BacktestExtrapolation": {
+        "properties": {
+          "mess": {
+            "$ref": "#/components/schemas/BacktestOmission",
+            "description": "Newly occupied cells with MESS < 0"
+          },
+          "consensus": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BacktestOmission"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Newly occupied cells flagged by a majority of the five diagnostics"
+          }
+        },
+        "type": "object",
+        "required": [
+          "mess"
+        ],
+        "title": "BacktestExtrapolation"
+      },
+      "BacktestMetrics": {
+        "properties": {
+          "window": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Window",
+            "description": "(after, up to] in years; null = open"
+          },
+          "n_records": {
+            "type": "integer",
+            "title": "N Records"
+          },
+          "n_cells": {
+            "type": "integer",
+            "title": "N Cells"
+          },
+          "n_presences": {
+            "type": "integer",
+            "title": "N Presences"
+          },
+          "auc": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auc"
+          },
+          "cbi": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cbi"
+          },
+          "sensitivity": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sensitivity",
+            "description": "At the model's logged threshold"
+          },
+          "n_new_cells": {
+            "type": "integer",
+            "title": "N New Cells"
+          },
+          "new_cell_detection_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Cell Detection Rate",
+            "description": "Share of newly occupied cells predicted suitable"
+          },
+          "extrapolation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BacktestExtrapolation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "window",
+          "n_records",
+          "n_cells",
+          "n_presences",
+          "n_new_cells"
+        ],
+        "title": "BacktestMetrics"
+      },
+      "BacktestModel": {
+        "properties": {
+          "cutoff": {
+            "type": "integer",
+            "title": "Cutoff"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "trained",
+              "skipped"
+            ],
+            "title": "Status"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "n_records_as_of": {
+            "type": "integer",
+            "title": "N Records As Of"
+          },
+          "config_overrides": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Config Overrides"
+          },
+          "model_type": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "A",
+                  "B"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Type"
+          },
+          "n_presences": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Presences"
+          },
+          "n_background": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Background"
+          },
+          "threshold": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Threshold"
+          },
+          "threshold_rule": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Threshold Rule"
+          },
+          "feature_classes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Feature Classes"
+          },
+          "beta_multiplier": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Beta Multiplier"
+          },
+          "cv_auc_mean": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cv Auc Mean"
+          },
+          "cv_cbi_mean": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cv Cbi Mean"
+          },
+          "background_method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Background Method"
+          },
+          "background_fallback_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Background Fallback Reason"
+          },
+          "effort_queries": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Effort Queries"
+          },
+          "seeds": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Seeds"
+          },
+          "predictors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Predictors"
+          }
+        },
+        "type": "object",
+        "required": [
+          "cutoff",
+          "status",
+          "n_records_as_of"
+        ],
+        "title": "BacktestModel"
+      },
+      "BacktestOmission": {
+        "properties": {
+          "n_extrapolated": {
+            "type": "integer",
+            "title": "N Extrapolated"
+          },
+          "n_not_extrapolated": {
+            "type": "integer",
+            "title": "N Not Extrapolated"
+          },
+          "omission_extrapolated": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Omission Extrapolated"
+          },
+          "omission_not_extrapolated": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Omission Not Extrapolated"
+          },
+          "omission_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Omission Ratio",
+            "description": "> 1: omissions concentrate where the model extrapolated"
+          }
+        },
+        "type": "object",
+        "required": [
+          "n_extrapolated",
+          "n_not_extrapolated"
+        ],
+        "title": "BacktestOmission"
+      },
+      "BacktestPolicy": {
+        "properties": {
+          "policy": {
+            "type": "string",
+            "enum": [
+              "static",
+              "fixed",
+              "trigger"
+            ],
+            "title": "Policy"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/BacktestStep"
+            },
+            "type": "array",
+            "title": "Steps"
+          },
+          "n_retrains": {
+            "type": "integer",
+            "title": "N Retrains"
+          },
+          "retrain_cutoffs": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Retrain Cutoffs"
+          },
+          "mean_auc_next": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Auc Next"
+          },
+          "mean_cbi_next": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Cbi Next"
+          },
+          "mean_sensitivity_next": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Sensitivity Next"
+          },
+          "mean_new_cell_detection_next": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean New Cell Detection Next"
+          },
+          "mean_omission_mess_extrapolated": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Omission Mess Extrapolated"
+          },
+          "mean_omission_mess_not_extrapolated": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Omission Mess Not Extrapolated"
+          }
+        },
+        "type": "object",
+        "required": [
+          "policy",
+          "steps",
+          "n_retrains",
+          "retrain_cutoffs"
+        ],
+        "title": "BacktestPolicy"
+      },
+      "BacktestPolicySummary": {
+        "properties": {
+          "policy": {
+            "type": "string",
+            "enum": [
+              "static",
+              "fixed",
+              "trigger"
+            ],
+            "title": "Policy"
+          },
+          "n_species": {
+            "type": "integer",
+            "title": "N Species"
+          },
+          "total_retrains": {
+            "type": "integer",
+            "title": "Total Retrains"
+          },
+          "mean_auc_next": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Auc Next"
+          },
+          "mean_cbi_next": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Cbi Next"
+          },
+          "mean_sensitivity_next": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Sensitivity Next"
+          },
+          "mean_new_cell_detection_next": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean New Cell Detection Next"
+          },
+          "mean_omission_mess_extrapolated": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Omission Mess Extrapolated"
+          },
+          "mean_omission_mess_not_extrapolated": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Omission Mess Not Extrapolated"
+          }
+        },
+        "type": "object",
+        "required": [
+          "policy",
+          "n_species",
+          "total_retrains"
+        ],
+        "title": "BacktestPolicySummary"
+      },
+      "BacktestReport": {
+        "properties": {
+          "backtest_id": {
+            "type": "string",
+            "title": "Backtest Id"
+          },
+          "created_ts": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created Ts"
+          },
+          "request": {
+            "$ref": "#/components/schemas/BacktestRequest"
+          },
+          "trigger_rule": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Trigger Rule"
+          },
+          "species": {
+            "items": {
+              "$ref": "#/components/schemas/BacktestSpecies"
+            },
+            "type": "array",
+            "title": "Species"
+          },
+          "summary": {
+            "items": {
+              "$ref": "#/components/schemas/BacktestPolicySummary"
+            },
+            "type": "array",
+            "title": "Summary"
+          },
+          "caveats": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Caveats"
+          },
+          "transferability_caveat": {
+            "type": "string",
+            "title": "Transferability Caveat"
+          }
+        },
+        "type": "object",
+        "required": [
+          "backtest_id",
+          "created_ts",
+          "request",
+          "trigger_rule",
+          "species",
+          "summary",
+          "caveats",
+          "transferability_caveat"
+        ],
+        "title": "BacktestReport"
+      },
+      "BacktestRequest": {
+        "properties": {
+          "taxon_keys": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "maxItems": 25,
+            "minItems": 1,
+            "title": "Taxon Keys"
+          },
+          "cutoffs": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "maxItems": 12,
+            "minItems": 1,
+            "title": "Cutoffs",
+            "description": "Cutoff years: models see records with event_date year <= cutoff"
+          },
+          "policies": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "static",
+                "fixed",
+                "trigger"
+              ]
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Policies"
+          },
+          "tune": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tune",
+            "description": "Override hyper-parameter tuning (null = the deployment's setting)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "taxon_keys"
+        ],
+        "title": "BacktestRequest"
+      },
+      "BacktestSpecies": {
+        "properties": {
+          "taxon_key": {
+            "type": "integer",
+            "title": "Taxon Key"
+          },
+          "scientific_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scientific Name"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "evaluated",
+              "no_model",
+              "skipped",
+              "error"
+            ],
+            "title": "Status"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "n_records_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Records Total"
+          },
+          "n_undated_excluded": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Undated Excluded"
+          },
+          "n_dated_clean": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Dated Clean"
+          },
+          "latest_record_year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Record Year"
+          },
+          "bioclim_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bioclim Version"
+          },
+          "evaluation_background": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evaluation Background"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/BacktestModel"
+            },
+            "type": "array",
+            "title": "Models"
+          },
+          "policies": {
+            "items": {
+              "$ref": "#/components/schemas/BacktestPolicy"
+            },
+            "type": "array",
+            "title": "Policies"
+          }
+        },
+        "type": "object",
+        "required": [
+          "taxon_key",
+          "status"
+        ],
+        "title": "BacktestSpecies"
+      },
+      "BacktestStep": {
+        "properties": {
+          "cutoff": {
+            "type": "integer",
+            "title": "Cutoff"
+          },
+          "model_cutoff": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Cutoff",
+            "description": "Cutoff of the model in use"
+          },
+          "retrained": {
+            "type": "boolean",
+            "title": "Retrained"
+          },
+          "decision": {
+            "type": "string",
+            "title": "Decision"
+          },
+          "next": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BacktestMetrics"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Records up to the next cutoff"
+          },
+          "all_later": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BacktestMetrics"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "cutoff",
+          "retrained",
+          "decision"
+        ],
+        "title": "BacktestStep"
       },
       "BatchRunRequest": {
         "properties": {
@@ -6633,7 +7560,8 @@
           "batch",
           "target_groups",
           "shared_bias",
-          "predictor_sets"
+          "predictor_sets",
+          "backtest"
         ],
         "title": "JobKind"
       },
