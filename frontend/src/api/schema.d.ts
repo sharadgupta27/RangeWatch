@@ -1821,6 +1821,13 @@ export interface components {
             /** Html Url */
             html_url?: string | null;
         };
+        /** CentroidOut */
+        CentroidOut: {
+            /** Longitude */
+            longitude: number;
+            /** Latitude */
+            latitude: number;
+        };
         /** ChangeSummaryOut */
         ChangeSummaryOut: {
             /**
@@ -2339,6 +2346,20 @@ export interface components {
             };
             /** @description Number of GCMs calling each cell suitable (map layer) */
             agreement?: components["schemas"]["RasterLayer"] | null;
+            /** @description Between-GCM spread: per-cell standard deviation of the members' suitability (map layer; null for ensembles built before it existed) */
+            sd?: components["schemas"]["RasterLayer"] | null;
+            /**
+             * Sd Land Mean
+             * @description Land-area-weighted mean of the between-GCM standard deviation
+             */
+            sd_land_mean?: number | null;
+            /** Sd Max */
+            sd_max?: number | null;
+            /**
+             * Sd Ddof
+             * @description Delta degrees of freedom of the SD (1)
+             */
+            sd_ddof?: number | null;
         };
         /** GeoJSONMultiPolygon */
         GeoJSONMultiPolygon: {
@@ -2664,6 +2685,11 @@ export interface components {
              * @description Further map products: binary maps per threshold rule, limiting factor, ensemble agreement, change since the previous version, survey priority
              */
             products?: components["schemas"]["RasterLayer"][];
+            /**
+             * Variance Partition
+             * @description Per period: share of the variance of projected suitability due to GCM, SSP and their interaction (residual)
+             */
+            variance_partition?: components["schemas"]["VariancePartitionOut"][];
             caveats?: components["schemas"]["LayerCaveats"] | null;
         };
         /** LegendEntry */
@@ -3556,6 +3582,80 @@ export interface components {
             /** N Sampled */
             n_sampled?: number | null;
         };
+        /**
+         * RangeChangeOut
+         * @description Present → scenario range change at the model threshold (same model, no retraining).
+         */
+        RangeChangeOut: {
+            /** Threshold */
+            threshold: number;
+            /** Present Suitable Km2 */
+            present_suitable_km2: number;
+            /** Future Suitable Km2 */
+            future_suitable_km2: number;
+            /** Gain Km2 */
+            gain_km2: number;
+            /** Loss Km2 */
+            loss_km2: number;
+            /**
+             * Stable Km2
+             * @description Suitable now and in the scenario
+             */
+            stable_km2: number;
+            /** Net Change Km2 */
+            net_change_km2: number;
+            /**
+             * Gain Pct
+             * @description Gain as % of the present suitable area
+             */
+            gain_pct?: number | null;
+            /**
+             * Loss Pct
+             * @description Loss as % of the present suitable area
+             */
+            loss_pct?: number | null;
+            /**
+             * Net Change Pct
+             * @description (future − present suitable area) as % of the present suitable area
+             */
+            net_change_pct?: number | null;
+            /** Stable Pct */
+            stable_pct?: number | null;
+            /** @description Area-weighted centroid of the present suitable cells */
+            centroid_present?: components["schemas"]["CentroidOut"] | null;
+            centroid_future?: components["schemas"]["CentroidOut"] | null;
+            /**
+             * Centroid Shift Km
+             * @description Geodesic distance (WGS84) between the two centroids
+             */
+            centroid_shift_km?: number | null;
+            /**
+             * Centroid Bearing Deg
+             * @description Initial bearing of the shift, degrees clockwise from north
+             */
+            centroid_bearing_deg?: number | null;
+            /** Centroid Bearing Label */
+            centroid_bearing_label?: string | null;
+            /** Elevation Present Mean M */
+            elevation_present_mean_m?: number | null;
+            /** Elevation Future Mean M */
+            elevation_future_mean_m?: number | null;
+            /**
+             * Elevation Shift M
+             * @description Mean elevation of future suitable cells minus present (null without an elevation layer: see elevation_reason)
+             */
+            elevation_shift_m?: number | null;
+            /**
+             * Elevation Status
+             * @default unavailable
+             * @enum {string}
+             */
+            elevation_status: "available" | "unavailable";
+            /** Elevation Reason */
+            elevation_reason?: string | null;
+            /** Method */
+            method: string;
+        };
         /** RasterLayer */
         RasterLayer: {
             /** Id */
@@ -3845,6 +3945,8 @@ export interface components {
             change_summary?: components["schemas"]["ChangeSummaryOut"] | null;
             /** @description Set for multi-GCM ensembles (U7): suitability is the GCM mean, the extrapolation mask flags MESS < 0 under any GCM */
             gcm_ensemble?: components["schemas"]["GcmEnsembleOut"] | null;
+            /** @description Present → scenario range-change metrics (null for legacy entries) */
+            range_change?: components["schemas"]["RangeChangeOut"] | null;
         };
         /** SeverityComponents */
         SeverityComponents: {
@@ -4857,6 +4959,79 @@ export interface components {
             mean_transfer_auc?: number | null;
             /** Literature Mean Transfer Auc */
             literature_mean_transfer_auc: number;
+        };
+        /** VarianceModelComponentOut */
+        VarianceModelComponentOut: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "available" | "unavailable";
+            /** Reason */
+            reason?: string | null;
+        };
+        /**
+         * VariancePartitionOut
+         * @description Per-period decomposition of the variance of projected suitability across GCM × SSP.
+         */
+        VariancePartitionOut: {
+            /** Period */
+            period: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "available" | "unavailable";
+            /** Reason */
+            reason?: string | null;
+            /** Factors */
+            factors?: string[];
+            /**
+             * Levels
+             * @description GCMs and SSPs of the balanced design
+             */
+            levels?: {
+                [key: string]: string[];
+            };
+            /** N Projections */
+            n_projections?: number | null;
+            /** Components */
+            components?: string[];
+            /**
+             * Fractions
+             * @description Global share of variance per component: land-area-weighted sums of squares pooled over cells
+             */
+            fractions?: {
+                [key: string]: number | null;
+            };
+            /**
+             * Mean Cell Fractions
+             * @description Land-area-weighted mean of the per-cell fractions (cells with variance)
+             */
+            mean_cell_fractions?: {
+                [key: string]: number | null;
+            };
+            /** Mean Variance */
+            mean_variance?: number | null;
+            /** Land Fraction With Variance */
+            land_fraction_with_variance?: number | null;
+            /** Extrapolated Any Projection Land Fraction */
+            extrapolated_any_projection_land_fraction?: number | null;
+            /**
+             * Left Out
+             * @description Projections outside the balanced GCM × SSP grid
+             */
+            left_out?: string[];
+            model_component?: components["schemas"]["VarianceModelComponentOut"] | null;
+            /** Method */
+            method?: string | null;
+            /**
+             * Layers
+             * @description Per-cell fraction maps, one per component
+             */
+            layers?: components["schemas"]["RasterLayer"][];
+            /** @description MESS < 0 under any projection of the design (paired with the maps) */
+            extrapolation?: components["schemas"]["RasterLayer"] | null;
         };
         /** VectorLayer */
         VectorLayer: {

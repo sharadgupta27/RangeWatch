@@ -5499,6 +5499,24 @@
         ],
         "title": "BulletinStatus"
       },
+      "CentroidOut": {
+        "properties": {
+          "longitude": {
+            "type": "number",
+            "title": "Longitude"
+          },
+          "latitude": {
+            "type": "number",
+            "title": "Latitude"
+          }
+        },
+        "type": "object",
+        "required": [
+          "longitude",
+          "latitude"
+        ],
+        "title": "CentroidOut"
+      },
       "ChangeSummaryOut": {
         "properties": {
           "status": {
@@ -6881,6 +6899,52 @@
               }
             ],
             "description": "Number of GCMs calling each cell suitable (map layer)"
+          },
+          "sd": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RasterLayer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Between-GCM spread: per-cell standard deviation of the members' suitability (map layer; null for ensembles built before it existed)"
+          },
+          "sd_land_mean": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sd Land Mean",
+            "description": "Land-area-weighted mean of the between-GCM standard deviation"
+          },
+          "sd_max": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sd Max"
+          },
+          "sd_ddof": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sd Ddof",
+            "description": "Delta degrees of freedom of the SD (1)"
           }
         },
         "type": "object",
@@ -7865,6 +7929,14 @@
             "type": "array",
             "title": "Products",
             "description": "Further map products: binary maps per threshold rule, limiting factor, ensemble agreement, change since the previous version, survey priority"
+          },
+          "variance_partition": {
+            "items": {
+              "$ref": "#/components/schemas/VariancePartitionOut"
+            },
+            "type": "array",
+            "title": "Variance Partition",
+            "description": "Per period: share of the variance of projected suitability due to GCM, SSP and their interaction (residual)"
           },
           "caveats": {
             "anyOf": [
@@ -10466,6 +10538,213 @@
         "title": "PseudoAbsenceInfo",
         "description": "Pseudo-absences of the presence\u2013absence ensemble members (Barbet-Massin et al. 2012)."
       },
+      "RangeChangeOut": {
+        "properties": {
+          "threshold": {
+            "type": "number",
+            "title": "Threshold"
+          },
+          "present_suitable_km2": {
+            "type": "number",
+            "title": "Present Suitable Km2"
+          },
+          "future_suitable_km2": {
+            "type": "number",
+            "title": "Future Suitable Km2"
+          },
+          "gain_km2": {
+            "type": "number",
+            "title": "Gain Km2"
+          },
+          "loss_km2": {
+            "type": "number",
+            "title": "Loss Km2"
+          },
+          "stable_km2": {
+            "type": "number",
+            "title": "Stable Km2",
+            "description": "Suitable now and in the scenario"
+          },
+          "net_change_km2": {
+            "type": "number",
+            "title": "Net Change Km2"
+          },
+          "gain_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gain Pct",
+            "description": "Gain as % of the present suitable area"
+          },
+          "loss_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Loss Pct",
+            "description": "Loss as % of the present suitable area"
+          },
+          "net_change_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Change Pct",
+            "description": "(future \u2212 present suitable area) as % of the present suitable area"
+          },
+          "stable_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stable Pct"
+          },
+          "centroid_present": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CentroidOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Area-weighted centroid of the present suitable cells"
+          },
+          "centroid_future": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CentroidOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "centroid_shift_km": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Centroid Shift Km",
+            "description": "Geodesic distance (WGS84) between the two centroids"
+          },
+          "centroid_bearing_deg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Centroid Bearing Deg",
+            "description": "Initial bearing of the shift, degrees clockwise from north"
+          },
+          "centroid_bearing_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Centroid Bearing Label"
+          },
+          "elevation_present_mean_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Elevation Present Mean M"
+          },
+          "elevation_future_mean_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Elevation Future Mean M"
+          },
+          "elevation_shift_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Elevation Shift M",
+            "description": "Mean elevation of future suitable cells minus present (null without an elevation layer: see elevation_reason)"
+          },
+          "elevation_status": {
+            "type": "string",
+            "enum": [
+              "available",
+              "unavailable"
+            ],
+            "title": "Elevation Status",
+            "default": "unavailable"
+          },
+          "elevation_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Elevation Reason"
+          },
+          "method": {
+            "type": "string",
+            "title": "Method"
+          }
+        },
+        "type": "object",
+        "required": [
+          "threshold",
+          "present_suitable_km2",
+          "future_suitable_km2",
+          "gain_km2",
+          "loss_km2",
+          "stable_km2",
+          "net_change_km2",
+          "method"
+        ],
+        "title": "RangeChangeOut",
+        "description": "Present \u2192 scenario range change at the model threshold (same model, no retraining)."
+      },
       "RasterLayer": {
         "properties": {
           "id": {
@@ -11374,6 +11653,17 @@
               }
             ],
             "description": "Set for multi-GCM ensembles (U7): suitability is the GCM mean, the extrapolation mask flags MESS < 0 under any GCM"
+          },
+          "range_change": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RangeChangeOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Present \u2192 scenario range-change metrics (null for legacy entries)"
           }
         },
         "type": "object",
@@ -14292,6 +14582,215 @@
           "literature_mean_transfer_auc"
         ],
         "title": "ValidationSummary"
+      },
+      "VarianceModelComponentOut": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "available",
+              "unavailable"
+            ],
+            "title": "Status"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "VarianceModelComponentOut"
+      },
+      "VariancePartitionOut": {
+        "properties": {
+          "period": {
+            "type": "string",
+            "title": "Period"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "available",
+              "unavailable"
+            ],
+            "title": "Status"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "factors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Factors"
+          },
+          "levels": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "Levels",
+            "description": "GCMs and SSPs of the balanced design"
+          },
+          "n_projections": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Projections"
+          },
+          "components": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Components"
+          },
+          "fractions": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Fractions",
+            "description": "Global share of variance per component: land-area-weighted sums of squares pooled over cells"
+          },
+          "mean_cell_fractions": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Mean Cell Fractions",
+            "description": "Land-area-weighted mean of the per-cell fractions (cells with variance)"
+          },
+          "mean_variance": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Variance"
+          },
+          "land_fraction_with_variance": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Land Fraction With Variance"
+          },
+          "extrapolated_any_projection_land_fraction": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extrapolated Any Projection Land Fraction"
+          },
+          "left_out": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Left Out",
+            "description": "Projections outside the balanced GCM \u00d7 SSP grid"
+          },
+          "model_component": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VarianceModelComponentOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Method"
+          },
+          "layers": {
+            "items": {
+              "$ref": "#/components/schemas/RasterLayer"
+            },
+            "type": "array",
+            "title": "Layers",
+            "description": "Per-cell fraction maps, one per component"
+          },
+          "extrapolation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RasterLayer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "MESS < 0 under any projection of the design (paired with the maps)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "period",
+          "status"
+        ],
+        "title": "VariancePartitionOut",
+        "description": "Per-period decomposition of the variance of projected suitability across GCM \u00d7 SSP."
       },
       "VectorLayer": {
         "properties": {

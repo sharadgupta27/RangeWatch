@@ -83,6 +83,10 @@ class BioclimMetadata:
     # climate baseline period, e.g. "1970-2000".
     source_family: str | None = None
     baseline_period: str | None = None
+    # Auxiliary layers on this grid that are *not* predictors (never offered to the model):
+    # name → {path, source, citation, units, sha256, added}, e.g. "elevation" for the
+    # elevational-shift metric of climate-change range assessments (`add-elevation`).
+    auxiliary_layers: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     @property
     def predictor_bands(self) -> tuple[str, ...]:
@@ -152,6 +156,7 @@ class BioclimMetadata:
             climate_layers={k: dict(v) for k, v in raw.get("climate_layers", {}).items()},
             source_family=raw.get("source_family"),
             baseline_period=raw.get("baseline_period"),
+            auxiliary_layers={k: dict(v) for k, v in raw.get("auxiliary_layers", {}).items()},
         )
 
     def to_json(self) -> dict[str, Any]:
@@ -176,6 +181,7 @@ class BioclimMetadata:
             "climate_layers": self.climate_layers,
             "source_family": self.source_family,
             "baseline_period": self.baseline_period,
+            "auxiliary_layers": self.auxiliary_layers,
         }
 
     def finest_hires(self) -> str | None:
@@ -666,3 +672,45 @@ def write_binary(suitability: Path, threshold: float, path: Path) -> Path:
             overview_resampling="mode",
         )
     return path
+
+
+# ---------------------------------------------------------------------------
+# Auxiliary (non-predictor) layers, e.g. elevation for climate-change range metrics
+# ---------------------------------------------------------------------------
+ELEVATION_LAYER = "elevation"
+
+
+def auxiliary_layer_path(bioclim_root: Path, version: str, name: str) -> Path | None:
+    """File of a registered auxiliary layer of `version` (None when not registered or the
+    file is missing, e.g. before `dvc pull`)."""
+    meta_path = bioclim_root / version / METADATA_FILENAME
+    if not meta_path.exists():
+        return None
+    entry = BioclimMetadata.load(meta_path).auxiliary_layers.get(name)
+    if not entry:
+        return None
+    path = bioclim_root / version / entry["path"]
+    return path if path.exists() else None
+
+
+@contextmanager
+def open_aligned(path: Path, like: Path) -> Iterator[Any]:
+    """`path` as a dataset readable with the windows of `like`'s grid: the file itself when
+    the grids match, else a nearest-neighbour warped view (e.g. a version-grid layer under a
+    study-region subset). Nodata stays the source's."""
+    with rasterio.open(path) as src, rasterio.open(like) as ref:
+        if (src.width, src.height) == (ref.width, ref.height) and src.transform.almost_equals(
+            ref.transform
+        ):
+            yield src
+            return
+        with WarpedVRT(
+            src,
+            crs=ref.crs,
+            transform=ref.transform,
+            width=ref.width,
+            height=ref.height,
+            resampling=Resampling.nearest,
+            nodata=src.nodata,
+        ) as vrt:
+            yield vrt

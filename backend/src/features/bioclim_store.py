@@ -10,6 +10,7 @@ predictor shortlist. Species runs only ever *read* this layer (via raster_sample
     python -m src.features.bioclim_store add-hires --version bioclim_v1 --resolution 30s
     python -m src.features.bioclim_store build-chelsa --version chelsa_v1 --match bioclim_v1
     python -m src.features.bioclim_store add-soil --from bioclim_v2 --version bioclim_v3_soil
+    python -m src.features.bioclim_store add-elevation --version bioclim_v2
 
 `add-hires` attaches a finer WorldClim stack to an existing version (regional high-resolution
 projection of that version's models). `build-chelsa` builds an independent CHELSA v2.1 stack
@@ -52,6 +53,7 @@ from src.domain import (
 from src.features.collinearity import select_low_collinearity
 from src.features.raster_sampler import (
     BIAS_LAYER_TRANSFORMS,
+    ELEVATION_LAYER,
     METADATA_FILENAME,
     STACK_FILENAME,
     BioclimMetadata,
@@ -198,7 +200,14 @@ def compute_vif_shortlist(
 
 
 # Sub-directories a version may carry next to its stack; all referenced from metadata.json.
-VERSION_SUBDIRS = ("scenarios", "hires", "bias_layers", "static_layers", "climate_layers")
+VERSION_SUBDIRS = (
+    "scenarios",
+    "hires",
+    "bias_layers",
+    "static_layers",
+    "climate_layers",
+    "auxiliary_layers",
+)
 
 
 def _copy_version_files(src: Path, dst: Path) -> None:
@@ -1093,6 +1102,109 @@ def _resample_chelsa_band(
             )
 
 
+# ---------------------------------------------------------------------------
+# Elevation (auxiliary layer for climate-change range metrics; never a predictor)
+# ---------------------------------------------------------------------------
+WORLDCLIM_ELEVATION_CITATION = (
+    "Fick, S.E. and R.J. Hijmans (2017). WorldClim 2: new 1km spatial resolution climate "
+    "surfaces for global land areas. International Journal of Climatology 37(12): 4302-4315 "
+    "(elevation from SRTM, wc2.1_<res>_elev)."
+)
+
+
+def worldclim_elevation_url(resolution: str) -> str:
+    return f"{WORLDCLIM_BASE}/wc2.1_{resolution}_elev.zip"
+
+
+def add_elevation(
+    version: str,
+    bioclim_root: Path,
+    src: Path | None = None,
+    resolution: str | None = None,
+    citation: str | None = None,
+) -> dict[str, Any]:
+    """Register an elevation raster (m a.s.l.) on a version's grid and land mask as an
+    auxiliary layer (`auxiliary_layers/elevation.tif`), for the elevational-shift metric of
+    climate-change assessments. It is *not* a predictor, so models trained on the version are
+    unaffected (additive, like scenarios); run `dvc add data/bioclim/<version>` afterwards.
+
+    Without `src`, WorldClim v2.1 `wc2.1_<res>_elev` is downloaded at the version's own
+    resolution (or `resolution`, for versions with a non-WorldClim resolution code) and
+    average-resampled onto the grid."""
+    root = bioclim_root / version
+    meta = BioclimMetadata.load(root / METADATA_FILENAME)
+    target = BioclimStack.open_version(bioclim_root, version)
+    rel = f"auxiliary_layers/{ELEVATION_LAYER}.tif"
+    out = root / rel
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_p = Path(tmp)
+        if src is None:
+            res = resolution or meta.resolution
+            if res not in RESOLUTIONS:
+                raise ValueError(
+                    f"{version} has resolution {meta.resolution!r}: pass --resolution (one of "
+                    f"{RESOLUTIONS}) or --src with a local elevation raster"
+                )
+            url = worldclim_elevation_url(res)
+            with zipfile.ZipFile(_download(url, tmp_p / "elev.zip")) as zf:
+                zf.extractall(tmp_p / "elev")
+            src_path = next((tmp_p / "elev").rglob(f"wc2.1_{res}_elev.tif"))
+            source = url
+        else:
+            src_path, source = src, src.name
+        tmp_out = tmp_p / "elevation.tif"
+        profile = {
+            "driver": "GTiff",
+            "width": target.width,
+            "height": target.height,
+            "count": 1,
+            "dtype": "float32",
+            "crs": target.crs,
+            "transform": target.transform,
+            "nodata": _NODATA,
+            "tiled": True,
+            "blockxsize": 256,
+            "blockysize": 256,
+            "compress": "deflate",
+        }
+        with rasterio.open(src_path) as source_ds, rasterio.open(tmp_out, "w", **profile) as dst:
+            for block in target.iter_blocks(["bio1"]):
+                raw = np.full((block.height, block.width), np.nan, dtype="float32")
+                reproject(
+                    source=rasterio.band(source_ds, 1),
+                    destination=raw,
+                    src_transform=source_ds.transform,
+                    src_crs=source_ds.crs,
+                    src_nodata=source_ds.nodata,
+                    dst_transform=block.transform,
+                    dst_crs=target.crs,
+                    dst_nodata=np.nan,
+                    resampling=Resampling.average,
+                )
+                raw[np.isnan(block.data[0])] = np.nan  # the version's land mask
+                dst.write(
+                    np.where(np.isnan(raw), _NODATA, raw).astype("float32"),
+                    1,
+                    window=Window(0, block.row_off, block.width, block.height),
+                )
+        rio_copy(tmp_out, out, driver="COG", **COG_OPTIONS)
+    entry = {
+        "path": rel,
+        "kind": "elevation",
+        "units": "m",
+        "description": "Elevation above sea level (cell mean)",
+        "source": source,
+        "citation": citation or (WORLDCLIM_ELEVATION_CITATION if src is None else None),
+        "sha256": sha256_file(out),
+        "added": datetime.now(UTC).isoformat(),
+    }
+    layers = {**meta.auxiliary_layers, ELEVATION_LAYER: entry}
+    write_metadata(root, BioclimMetadata(**{**meta.__dict__, "auxiliary_layers": layers}))
+    log.info("Registered elevation layer on %s", version)
+    return entry
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO)
     settings = get_settings()
@@ -1177,8 +1289,19 @@ def main() -> None:
         action="store_true",
         help="also build 1 km soil layers for each registered high-resolution stack",
     )
+    el = sub.add_parser(
+        "add-elevation", help="elevation layer (WorldClim wc2.1_<res>_elev) for range metrics"
+    )
+    el.add_argument("--version", default=settings.bioclim_version)
+    el.add_argument("--src", type=Path, help="local single-band elevation raster (any CRS)")
+    el.add_argument(
+        "--resolution", choices=RESOLUTIONS, help="WorldClim resolution (default: the version's)"
+    )
+    el.add_argument("--citation")
     args = p.parse_args()
-    if args.cmd == "build":
+    if args.cmd == "add-elevation":
+        add_elevation(args.version, settings.bioclim_root, args.src, args.resolution, args.citation)
+    elif args.cmd == "build":
         build(args.version, args.resolution, settings.bioclim_root, settings.random_seed)
     elif args.cmd == "add-bias-layer":
         add_bias_layer(

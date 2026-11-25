@@ -22,6 +22,7 @@ from src.api.schemas import (
     LegendEntry,
     RasterLayer,
     ScenarioLayer,
+    VariancePartitionOut,
     VectorLayer,
 )
 from src.config import Settings
@@ -332,6 +333,96 @@ def _gcm_agreement_layer(
         "model threshold. Low agreement = the projection depends on the climate model; check "
         "the ensemble's extrapolation mask too.",
     )
+
+
+# ------------------------------------------------------------------ GCM spread, variance partition
+# Between-GCM standard deviation of suitability (0–1 scale; two GCMs at 0 and 1 give 0.71).
+GCM_SD_BINS = [
+    (-_BIG, 0.025, "#ffffcc", "SD < 0.025 · GCMs agree"),
+    (0.025, 0.05, "#ffeda0", "0.025–0.05"),
+    (0.05, 0.1, "#fed976", "0.05–0.1"),
+    (0.1, 0.15, "#feb24c", "0.1–0.15"),
+    (0.15, 0.2, "#fd8d3c", "0.15–0.2"),
+    (0.2, 0.3, "#f03b20", "0.2–0.3"),
+    (0.3, _BIG, "#bd0026", "SD > 0.3 · GCMs disagree strongly"),
+]
+VARPART_BINS = [
+    (-_BIG, 0.2, "#f2f0f7", "< 20%"),
+    (0.2, 0.4, "#cbc9e2", "20–40%"),
+    (0.4, 0.6, "#9e9ac8", "40–60%"),
+    (0.6, 0.8, "#756bb1", "60–80%"),
+    (0.8, _BIG, "#54278f", "> 80%"),
+]
+VARPART_LABELS = {
+    "gcm": "GCM (climate model)",
+    "ssp": "SSP (emission scenario)",
+    "residual": "GCM × SSP interaction (residual)",
+    "model": "model parameters",
+}
+
+
+def _gcm_sd_layer(
+    settings: Settings, artifacts: ArtifactStore, name: str, label: str, ens: dict[str, Any]
+) -> RasterLayer:
+    return _interval_layer(
+        settings,
+        artifacts,
+        ens["sd"],
+        f"gcm-sd:{name}",
+        f"GCM spread (SD) — {label}",
+        GCM_SD_BINS,
+        f"Per-cell standard deviation of suitability across the {ens['n_gcms']} GCMs "
+        f"({', '.join(ens['gcms'])}; unweighted, model democracy). High spread = the "
+        "projection depends on the climate model. Read with the ensemble's extrapolation mask.",
+    )
+
+
+def _variance_partition_out(
+    settings: Settings, artifacts: ArtifactStore, period: str, entry: dict[str, Any]
+) -> VariancePartitionOut:
+    layers = [
+        _interval_layer(
+            settings,
+            artifacts,
+            uri,
+            f"varpart:{period}:{comp}",
+            f"Variance share — {VARPART_LABELS.get(comp, comp)}, {period}",
+            VARPART_BINS,
+            f"Per cell, the share of the variance of projected suitability across the "
+            f"GCM × SSP projections of {period} explained by "
+            f"{VARPART_LABELS.get(comp, comp)}. Transparent where all projections agree. "
+            "Read with the extrapolation mask (MESS < 0 under any projection).",
+        )
+        for comp, uri in (entry.get("rasters") or {}).items()
+    ]
+    extra = entry.get("extrapolation")
+    return VariancePartitionOut(
+        **{k: v for k, v in entry.items() if k not in ("rasters", "extrapolation", "period")},
+        period=entry.get("period", period),
+        layers=layers,
+        extrapolation=(
+            RasterLayer(
+                id=f"extrapolation:varpart_{period}",
+                label=f"Extrapolation (MESS < 0, any projection) — {period}",
+                kind="categorical",
+                tile_url=_cog_tiles(
+                    settings,
+                    artifacts,
+                    extra,
+                    f"colormap={_EXTRA_CMAP}&nodata=255&resampling=nearest",
+                ),
+                legend=[LegendEntry(value=1, color="#e2e8f0", label="MESS < 0 — extrapolation")],
+                description="Cells extrapolated under at least one GCM × SSP projection of this "
+                "period: variance shares there rest on extrapolated suitability.",
+            )
+            if extra
+            else None
+        ),
+    )
+
+
+# The same light haze as the other MESS < 0 overlays.
+_EXTRA_CMAP = quote(json.dumps({"0": [0, 0, 0, 0], "1": [226, 232, 240, 165]}), safe="")
 
 
 def _product_layers(
@@ -688,13 +779,24 @@ def get_layers(
                     {
                         **ens,
                         "agreement": _gcm_agreement_layer(settings, artifacts, name, label, ens),
+                        "sd": (
+                            _gcm_sd_layer(settings, artifacts, name, label, ens)
+                            if ens.get("sd")
+                            else None
+                        ),
                     }
                     if ens
                     else None
                 ),
+                range_change=(entry.get("range_change") if isinstance(entry, dict) else None),
             )
         )
     layers.scenarios = scenario_layers
+    layers.variance_partition = [
+        _variance_partition_out(settings, artifacts, period, entry)
+        for period, entry in sorted((a.get("variance_partition") or {}).items())
+        if isinstance(entry, dict)
+    ]
     layers.products = _product_layers(settings, artifacts, mv, threshold)
     hires = a.get("hires")
     if hires:

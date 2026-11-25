@@ -116,9 +116,11 @@ from src.features.quality import (
 )
 from src.features.quality_refs import QualityReferences
 from src.features.raster_sampler import (
+    ELEVATION_LAYER,
     METADATA_FILENAME,
     BioclimMetadata,
     BioclimStack,
+    auxiliary_layer_path,
     choose_crosscheck_version,
     sample_bias_layer,
     sample_raster_file,
@@ -135,6 +137,14 @@ from src.features.thinning import (
     autocorrelation_range_km,
     environmental_thin,
     max_retention_thin,
+)
+from src.modeling.climate_change import (
+    MODEL_COMPONENT_UNAVAILABLE,
+    balanced_design,
+    describe_scenario_name,
+    gcm_spread,
+    range_change_metrics,
+    variance_partition,
 )
 from src.modeling.crosscheck import climate_crosscheck
 from src.modeling.evaluation import auc, independent_evaluation
@@ -2156,6 +2166,11 @@ class SpeciesPipeline:
         artifacts["scenarios"].update(
             self._gcm_ensembles(artifacts["scenarios"], (proj.suitability, result.threshold), vdir)
         )
+        varpart = self._climate_change_assessment(
+            artifacts["scenarios"], (proj.suitability, result.threshold), vdir, stack.version
+        )
+        if varpart:
+            artifacts["variance_partition"] = varpart
         refreshed = self.repo.get_species(taxon_key)
         assert refreshed is not None
         reproducibility = {
@@ -2726,7 +2741,88 @@ class SpeciesPipeline:
                 **ens.summary,
                 "agreement": self.artifacts.relative_uri(ens.agreement),
             }
+            spread = gcm_spread([members[n][0] for n in sorted(members)], vdir, key)
+            entry["gcm_ensemble"].update(
+                {"sd": self.artifacts.relative_uri(spread.sd), **spread.summary}
+            )
             out[GCM_ENSEMBLE_PREFIX + key] = entry
+        return out
+
+    def _climate_change_assessment(
+        self, scenarios: dict[str, Any], current: tuple[Path, float], vdir: Path, version: str
+    ) -> dict[str, Any]:
+        """Range-change metrics of every scenario on the present grid (stored in place as
+        `range_change`) and, per period, the GCM × SSP variance partition of the member
+        projections (returned, keyed by period). Version metadata only: occurrences are never
+        touched."""
+        elevation = auxiliary_layer_path(self.settings.bioclim_root, version, ELEVATION_LAYER)
+        reason = (
+            None
+            if elevation
+            else f"no elevation layer registered for {version} "
+            "(python -m src.features.bioclim_store add-elevation)"
+        )
+        for name, entry in scenarios.items():
+            if not (isinstance(entry, dict) and entry.get("change")):
+                continue  # legacy or off-grid projection: no present → future comparison
+            try:
+                entry["range_change"] = range_change_metrics(
+                    current[0],
+                    self.artifacts.local_path(entry["suitability"]),
+                    current[1],
+                    elevation,
+                    reason,
+                )
+            except (ValueError, OSError) as exc:
+                log.warning("Range-change metrics for %s skipped: %s", name, exc)
+        by_period: dict[str, dict[tuple[str, str], tuple[Path, Path]]] = {}
+        for name, entry in scenarios.items():
+            parsed = describe_scenario_name(name)
+            if parsed is None or not (isinstance(entry, dict) and entry.get("extrapolation")):
+                continue
+            gcm, ssp, period = parsed
+            paths = (
+                self.artifacts.local_path(entry["suitability"]),
+                self.artifacts.local_path(entry["extrapolation"]),
+            )
+            if all(p.exists() for p in paths):
+                by_period.setdefault(period, {})[(gcm, ssp)] = paths
+        out: dict[str, Any] = {}
+        for period, cells in sorted(by_period.items()):
+            if len(cells) < 2:
+                continue
+            design = balanced_design(list(cells))
+            if design is None:
+                out[period] = {
+                    "status": "unavailable",
+                    "period": period,
+                    "reason": "needs at least 2 SSPs, each projected with the same 2 or more GCMs",
+                    "left_out": sorted(f"{g}_{s}" for g, s in cells),
+                }
+                continue
+            gcms, ssps = design
+            self.progress("scenarios", 0.97, f"Variance partitioning {period}")
+            try:
+                vp = variance_partition(
+                    {(g, s): cells[(g, s)] for g in gcms for s in ssps},
+                    ("gcm", "ssp"),
+                    vdir,
+                    period,
+                )
+            except ValueError as exc:
+                log.warning("Variance partitioning %s skipped: %s", period, exc)
+                continue
+            out[period] = {
+                "status": "available",
+                **vp.summary,
+                "left_out": sorted(f"{g}_{s}" for g, s in cells if g not in gcms or s not in ssps),
+                "model_component": {
+                    "status": "unavailable",
+                    "reason": MODEL_COMPONENT_UNAVAILABLE,
+                },
+                "rasters": {c: self.artifacts.relative_uri(p) for c, p in vp.rasters.items()},
+                "extrapolation": self.artifacts.relative_uri(vp.extrapolation),
+            }
         return out
 
     def project_scenarios(self, taxon_key: int, only_missing: bool = True) -> dict[str, Any]:
@@ -2755,7 +2851,17 @@ class SpeciesPipeline:
             n for n in [*existing, *todo] if not n.startswith(GCM_ENSEMBLE_PREFIX)
         )
         ensembles_missing = any(GCM_ENSEMBLE_PREFIX + k not in existing for k in groups)
-        if not todo and not ensembles_missing:
+        # Versions projected before the range-change metrics / GCM spread existed get them too.
+        assessment_missing = any(
+            isinstance(e, dict)
+            and e.get("change")
+            and (
+                "range_change" not in e
+                or (e.get("gcm_ensemble") is not None and "sd" not in e["gcm_ensemble"])
+            )
+            for e in existing.values()
+        )
+        if not todo and not ensembles_missing and not assessment_missing:
             return {"taxon_key": taxon_key, "projected": []}
         saved = elapid.load_object(str(self.artifacts.local_path(mv.artifacts["model"])))
         unavailable = dict(mv.artifacts.get("scenarios_unavailable") or {})
@@ -2791,13 +2897,15 @@ class SpeciesPipeline:
         existing = {k: v for k, v in existing.items() if not k.startswith(GCM_ENSEMBLE_PREFIX)}
         ensembles = self._gcm_ensembles(existing, current, vdir)
         existing.update(ensembles)
+        varpart = self._climate_change_assessment(existing, current, vdir, version)
         self.repo.update_model_artifacts(
             taxon_key,
             mv.model_version,
             {
-                **mv.artifacts,
+                **{k: v for k, v in mv.artifacts.items() if k != "variance_partition"},
                 "scenarios": existing,
                 **({"scenarios_unavailable": unavailable} if unavailable else {}),
+                **({"variance_partition": varpart} if varpart else {}),
             },
         )
         self.progress("done", 1.0, f"Projected {len(todo)} scenario(s)")

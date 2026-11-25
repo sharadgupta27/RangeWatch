@@ -15,8 +15,14 @@ from src.bulletin import charts
 from src.config import Settings
 from src.domain import PREDICTOR_DESCRIPTIONS, ModelVersionRecord, NativeRange, SpeciesRecord
 from src.features.raster_sampler import read_raster_overview
+from src.modeling.climate_change import (
+    RANGE_CHANGE_METHOD,
+    VARPART_METHOD,
+    describe_scenario_name,
+)
 from src.modeling.maxent_trainer import TRANSFERABILITY_CAVEAT
 from src.modeling.native_range import effective_range_labels
+from src.modeling.projection import GCM_ENSEMBLE_PREFIX
 from src.modeling.severity_index import COMPONENTS, methods_footnote
 from src.persistence.artifact_store import ArtifactStore
 from src.persistence.repository import Repository
@@ -159,6 +165,7 @@ class BulletinGenerator:
             "extrapolation": extrapolation_context(m["projection"].get("extrapolation")),
             "independent": list((mv.artifacts.get("independent_evaluation") or {}).values()),
             "effort": m.get("sampling_effort"),
+            "climate_change": climate_change_context(mv.artifacts),
             "caveat": TRANSFERABILITY_CAVEAT,
             "severity_footnote": methods_footnote(sev) if sev else "",
             "severity_components": COMPONENTS,
@@ -256,3 +263,62 @@ def extrapolation_context(ext: dict[str, Any] | None) -> dict[str, Any] | None:
 def native_range_status_text(nr: NativeRange) -> str:
     ts = nr.confirmed_ts.strftime("%Y-%m-%d") if nr.confirmed_ts else "not confirmed"
     return f"{nr.status} ({nr.source}; confirmed {ts})"
+
+
+# ---------------------------------------------------------------------------
+# Climate-change outlook (range-change metrics per SSP × period, variance partition)
+# ---------------------------------------------------------------------------
+def climate_change_context(artifacts: dict[str, Any]) -> dict[str, Any] | None:
+    """Rows of the range-change table — one per SSP × period: the GCM ensemble where one
+    exists, else the single GCM projection — and the available variance partitions. None
+    when no scenario carries range-change metrics."""
+    scenarios = artifacts.get("scenarios") or {}
+    ensembles = {
+        n.removeprefix(GCM_ENSEMBLE_PREFIX)
+        for n, e in scenarios.items()
+        if n.startswith(GCM_ENSEMBLE_PREFIX) and isinstance(e, dict)
+    }
+    rows = []
+    for name, entry in scenarios.items():
+        if not isinstance(entry, dict) or not entry.get("range_change"):
+            continue
+        ens = entry.get("gcm_ensemble")
+        if ens:
+            ssp, period, label = ens["ssp"], ens["period"], f"Ensemble of {ens['n_gcms']} GCMs"
+        else:
+            parsed = describe_scenario_name(name)
+            if parsed is None:
+                ssp, period, label = "", "", name
+            elif f"{parsed[1]}_{parsed[2]}" in ensembles:
+                continue  # summarised by its ensemble
+            else:
+                ssp, period, label = parsed[1], parsed[2], parsed[0]
+        rows.append(
+            {
+                "name": name,
+                "ssp": ssp,
+                "period": period,
+                "label": label,
+                "rc": entry["range_change"],
+                "extrapolated": entry.get("extrapolated_land_fraction"),
+                "sd_land_mean": (ens or {}).get("sd_land_mean"),
+            }
+        )
+    if not rows:
+        return None
+    rows.sort(key=lambda r: (r["period"], r["ssp"], r["name"]))
+    varpart = [
+        v
+        for _, v in sorted((artifacts.get("variance_partition") or {}).items())
+        if isinstance(v, dict) and v.get("status") == "available"
+    ]
+    elevation_reason = next(
+        (r["rc"].get("elevation_reason") for r in rows if r["rc"].get("elevation_reason")), None
+    )
+    return {
+        "rows": rows,
+        "varpart": varpart,
+        "elevation_reason": elevation_reason,
+        "range_change_method": RANGE_CHANGE_METHOD,
+        "varpart_method": VARPART_METHOD,
+    }
