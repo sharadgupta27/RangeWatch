@@ -167,6 +167,9 @@ class Repository(Protocol):
         self, taxon_key: int, on_wait: Callable[[], None] | None = None
     ) -> AbstractContextManager[None]: ...
 
+    # non-blocking mutual exclusion of background tasks; yields whether the lock was obtained
+    def try_task_lock(self, name: str) -> AbstractContextManager[bool]: ...
+
 
 def _missing(value: Any) -> bool:
     return value is None or (isinstance(value, float) and value != value)
@@ -196,6 +199,7 @@ class InMemoryRepository:
         self._models: dict[int, dict[int, ModelVersionRecord]] = {}
         self._jobs: dict[uuid.UUID, Job] = {}
         self._species_locks: dict[int, threading.Lock] = {}
+        self._task_locks: dict[str, threading.Lock] = {}
         self._ref_datasets: dict[tuple[int, str], ReferenceDataset] = {}
         self._ref_records: dict[tuple[int, str], pd.DataFrame] = {}
         self._annotations: list[RecordAnnotation] = []
@@ -592,6 +596,17 @@ class InMemoryRepository:
                     )
                     reaped.append(job.taxon_key)
             return reaped
+
+    @contextmanager
+    def try_task_lock(self, name: str) -> Iterator[bool]:
+        with self._lock:
+            lock = self._task_locks.setdefault(name, threading.Lock())
+        acquired = lock.acquire(blocking=False)
+        try:
+            yield acquired
+        finally:
+            if acquired:
+                lock.release()
 
     @contextmanager
     def species_lock(

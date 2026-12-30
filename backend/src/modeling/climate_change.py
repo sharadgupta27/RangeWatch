@@ -40,7 +40,7 @@ import numpy as np
 import rasterio
 from pyproj import Geod
 
-from src.features.raster_sampler import cell_area_km2, open_aligned
+from src.features.raster_sampler import cell_area_km2, open_aligned, with_read_retries
 from src.modeling.projection import (
     FLOAT_NODATA,
     GCM_ENSEMBLE_PREFIX,
@@ -269,7 +269,7 @@ def range_change_metrics(
             lon2, lat2 = np.meshgrid(t.c + (cols + 0.5) * t.a, t.f + (rows + 0.5) * t.e)
             elev = elev_ok = None
             if ed is not None:
-                elev = ed.read(1, window=win).astype("float64")
+                elev = with_read_retries(lambda win=win: ed.read(1, window=win)).astype("float64")
                 elev_ok = np.isfinite(elev)
                 if ed.nodata is not None:
                     elev_ok &= elev != ed.nodata

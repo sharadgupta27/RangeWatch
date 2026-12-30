@@ -65,6 +65,8 @@ def _dumps(v: Any) -> str | None:
 # Advisory-lock key space for per-species runs (first int of the two-int lock key).
 _SPECIES_LOCK_NAMESPACE = 0x5D4D
 _SPECIES_LOCK_POLL_S = 2.0
+# Same for named background tasks (second int: hashtext(name)).
+_TASK_LOCK_NAMESPACE = 0x5D4E
 
 
 class PostgresRepository:
@@ -750,6 +752,25 @@ class PostgresRepository:
                 {"msg": STALE_JOB_MESSAGE, "age": older_than},
             )
             return [r[0] for r in res]
+
+    @contextmanager
+    def try_task_lock(self, name: str) -> Iterator[bool]:
+        """Non-blocking advisory lock on a task name, held like `species_lock`: yields False
+        when another worker has it, and is released if the holder dies."""
+        params = {"ns": _TASK_LOCK_NAMESPACE, "name": name}
+        with self.engine.connect() as conn:
+            acquired = bool(
+                conn.execute(
+                    text("SELECT pg_try_advisory_lock(:ns, hashtext(:name))"), params
+                ).scalar()
+            )
+            conn.commit()
+            try:
+                yield acquired
+            finally:
+                if acquired:
+                    conn.execute(text("SELECT pg_advisory_unlock(:ns, hashtext(:name))"), params)
+                    conn.commit()
 
     @contextmanager
     def species_lock(

@@ -20,6 +20,10 @@ class Settings(BaseSettings):
     # --- persistence ---
     database_url: str = "postgresql+psycopg2://sdm:sdm@localhost:5432/sdm"
     redis_url: str = "redis://localhost:6379/0"
+    # Redis re-delivers a task that is not acknowledged within this window. Tasks are
+    # acknowledged when they finish (acks_late), so it must exceed the longest task: a nightly
+    # sweep can take many hours, and the 1 h default made it run several times in parallel.
+    celery_visibility_timeout_seconds: int = 24 * 60 * 60
     data_root: Path = Path(__file__).resolve().parents[2] / "data"
     artifact_root: Path = Path(__file__).resolve().parents[2] / "artifacts"
     mlflow_tracking_uri: str | None = None

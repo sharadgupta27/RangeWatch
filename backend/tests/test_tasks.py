@@ -78,3 +78,57 @@ def test_pipeline_factory_trains_with_the_configured_seed(monkeypatch):
         assert factory.build_pipeline().training_config.seed == 7
     finally:
         get_settings.cache_clear()
+
+
+def test_redis_does_not_redeliver_long_tasks():
+    from src.config import get_settings
+    from src.orchestration.celery_app import celery_app
+
+    timeout = celery_app.conf.broker_transport_options["visibility_timeout"]
+    # Well above the 6-8 h a nightly sweep has taken, and above the longest GBIF download.
+    assert timeout >= 24 * 3600 > get_settings().gbif_download_timeout_seconds
+
+
+def test_duplicate_delivery_of_a_running_job_is_ignored(repo, monkeypatch):
+    job = repo.create_job(Job(kind=JobKind.PIPELINE, taxon_key=7))
+    calls = []
+
+    def flow_receiving_a_duplicate(**kwargs):
+        calls.append(kwargs)
+        duplicate = tasks.run_species_pipeline.run(job_id=str(job.job_id), taxon_key=7)
+        assert duplicate == {"duplicate": True}
+        return {"decision": "retrained"}
+
+    monkeypatch.setattr(flows, "species_pipeline_flow", flow_receiving_a_duplicate)
+    out = tasks.run_species_pipeline.run(job_id=str(job.job_id), taxon_key=7)
+    assert out == {"decision": "retrained"} and len(calls) == 1
+    assert repo.get_job(job.job_id).status == JobStatus.SUCCEEDED
+
+
+@pytest.mark.parametrize("status", [JobStatus.SUCCEEDED, JobStatus.FAILED])
+def test_redelivery_of_a_finished_job_is_ignored(repo, monkeypatch, status):
+    job = repo.create_job(Job(kind=JobKind.PIPELINE, taxon_key=7))
+    repo.update_job(job.job_id, status=status)
+    monkeypatch.setattr(flows, "species_pipeline_flow", lambda **_: pytest.fail("ran again"))
+    out = tasks.run_species_pipeline.run(job_id=str(job.job_id), taxon_key=7)
+    assert out == {"duplicate": True}
+    assert repo.get_job(job.job_id).status == status
+
+
+def test_sweeps_do_not_overlap(repo, monkeypatch):
+    calls = []
+
+    def sweep():
+        calls.append(1)
+        assert tasks.refresh_all_species.run() == []  # a second delivery while this one runs
+        return [{"taxon_key": 7}]
+
+    monkeypatch.setattr(flows, "refresh_all_species_flow", sweep)
+    assert tasks.refresh_all_species.run() == [{"taxon_key": 7}]
+    assert len(calls) == 1
+    # The lock is released even when a sweep fails.
+    monkeypatch.setattr(flows, "refresh_all_species_flow", lambda: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        tasks.refresh_all_species.run()
+    with repo.try_task_lock("refresh-all-species") as acquired:
+        assert acquired

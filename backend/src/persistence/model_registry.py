@@ -50,11 +50,29 @@ class MlflowModelRegistry:
                 if p.exists():
                     mlflow.log_artifact(str(p))
             run_id = run.info.run_id
+            artifact_uri = run.info.artifact_uri
         try:
-            mlflow.register_model(f"runs:/{run_id}/model.pkl", f"sdm_{taxon_key}")
+            self._register(f"sdm_{taxon_key}", run_id, artifact_uri, model_version)
         except Exception as exc:  # registry may be unavailable with a file store
             log.warning("MLflow model registration skipped: %s", exc)
         return run_id
+
+    def _register(self, name: str, run_id: str, artifact_uri: str, model_version: int) -> None:
+        """Register the run's artifact directory (which holds model.pkl) as a model version.
+
+        Not `mlflow.register_model`: since MLflow 3 it only accepts models saved with
+        `log_model`, and it calls endpoints a 2.x tracking server does not have."""
+        from mlflow.exceptions import MlflowException
+
+        client = self._mlflow.MlflowClient()
+        try:
+            client.create_registered_model(name)
+        except MlflowException as exc:
+            if exc.error_code != "RESOURCE_ALREADY_EXISTS":
+                raise
+        client.create_model_version(
+            name, source=artifact_uri, run_id=run_id, tags={"model_version": str(model_version)}
+        )
 
     def log_backtest_run(
         self,

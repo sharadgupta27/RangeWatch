@@ -18,13 +18,27 @@ log = logging.getLogger(__name__)
 
 def _run_job(job_id: str, fn: Any, /, **kwargs: Any) -> dict[str, Any]:
     """Run `fn(**kwargs)` while tracking the job row. Positional-only so `kwargs` may itself
-    carry a `job_id` for the flow's progress reporting."""
+    carry a `job_id` for the flow's progress reporting.
+
+    The broker delivers at least once, so the same job can arrive twice: a copy that arrives
+    while the job runs, or after it ended, is dropped."""
+    with get_repository().try_task_lock(f"job:{job_id}") as acquired:
+        if not acquired:
+            log.warning("Job %s is already running; duplicate delivery ignored", job_id)
+            return {"duplicate": True}
+        return _run_job_once(job_id, fn, **kwargs)
+
+
+def _run_job_once(job_id: str, fn: Any, /, **kwargs: Any) -> dict[str, Any]:
     jid = uuid.UUID(job_id)
     repo = get_repository()
     job = repo.get_job(jid)
     if job is not None and job.status == JobStatus.CANCELLED:
         log.info("Job %s was discarded before it started", job_id)
         return {"discarded": True}
+    if job is not None and job.status in (JobStatus.SUCCEEDED, JobStatus.FAILED):
+        log.warning("Job %s already %s; duplicate delivery ignored", job_id, job.status)
+        return {"duplicate": True}
     repo.update_job(jid, status=JobStatus.RUNNING, progress=0.01, message="Started")
     try:
         result = fn(**kwargs)
@@ -138,7 +152,12 @@ def run_validation_suite(
 def refresh_all_species() -> list:
     from src.orchestration.flows import refresh_all_species_flow
 
-    return refresh_all_species_flow()
+    # One sweep at a time: a re-delivered or overlapping sweep would double the GBIF traffic.
+    with get_repository().try_task_lock("refresh-all-species") as acquired:
+        if not acquired:
+            log.warning("A species sweep is already running; this one is skipped")
+            return []
+        return refresh_all_species_flow()
 
 
 @celery_app.task(name="sdm.reap_stale_jobs")

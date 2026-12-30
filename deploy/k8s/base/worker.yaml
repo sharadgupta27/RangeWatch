@@ -16,8 +16,8 @@ spec:
         runAsUser: 1000
         runAsGroup: 1000
         fsGroup: 1000
-      # Long pipeline steps: give in-flight tasks time to finish on rollout (acks_late
-      # re-queues anything that does not).
+      # Long pipeline steps: give in-flight tasks time to finish on rollout (a killed
+      # task is re-delivered only after SDM_CELERY_VISIBILITY_TIMEOUT_SECONDS).
       terminationGracePeriodSeconds: 600
       containers:
         - name: worker

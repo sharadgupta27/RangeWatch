@@ -20,16 +20,20 @@ resolution under `hires`).
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator, Sequence
+import logging
+import time
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
+from functools import wraps
 from pathlib import Path
-from typing import Any
+from typing import Any, ParamSpec, TypeVar
 
 import numpy as np
 import pandas as pd
 import rasterio
 from rasterio.enums import Resampling
+from rasterio.errors import RasterioIOError
 from rasterio.transform import Affine
 from rasterio.vrt import WarpedVRT
 from rasterio.windows import Window
@@ -42,6 +46,37 @@ METADATA_FILENAME = "metadata.json"
 BLOCK_CELLS = 552_960
 # Cell size (degrees) of the WorldClim resolution codes.
 RESOLUTION_DEG = {"10m": 1 / 6, "5m": 1 / 12, "2.5m": 1 / 24, "30s": 1 / 120}
+# Waits before re-reading a raster after an I/O error. Bind-mounted or network storage can
+# return short reads under load; one of them must not discard an hours-long run.
+READ_RETRY_WAITS_S = (1.0, 5.0, 15.0)
+
+log = logging.getLogger(__name__)
+P = ParamSpec("P")
+T = TypeVar("T")
+
+
+def with_read_retries(read: Callable[[], T]) -> T:
+    """Call `read`, retrying transient raster I/O errors. A missing file fails at once, and a
+    persistent error (a damaged file) is raised after the last attempt."""
+    for wait in READ_RETRY_WAITS_S:
+        try:
+            return read()
+        except RasterioIOError as exc:
+            if "No such file" in str(exc):
+                raise
+            log.warning("Raster read failed (%s); retrying in %.0fs", exc.__cause__ or exc, wait)
+            time.sleep(wait)
+    return read()
+
+
+def retry_reads(fn: Callable[P, T]) -> Callable[P, T]:
+    """`with_read_retries` for a function that opens its own dataset (so retries reopen it)."""
+
+    @wraps(fn)
+    def wrapper(*args: P.args, **kwargs: P.kwargs) -> T:
+        return with_read_retries(lambda: fn(*args, **kwargs))
+
+    return wrapper
 
 
 @dataclass(frozen=True)
@@ -389,6 +424,7 @@ class BioclimStack:
         return arr
 
     # -------------------------------------------------------------- points
+    @retry_reads
     def sample(
         self, lon: Sequence[float], lat: Sequence[float], bands: Sequence[str] | None = None
     ) -> pd.DataFrame:
@@ -412,6 +448,12 @@ class BioclimStack:
         return pd.DataFrame({b: cols[b] for b in bands}, columns=bands).astype("float32")
 
     # -------------------------------------------------------------- grids
+    @contextmanager
+    def _open_readers(self, static: Sequence[str]) -> Iterator[tuple[Any, list[Any]]]:
+        with ExitStack() as es:
+            src = es.enter_context(rasterio.open(self.path))
+            yield src, [es.enter_context(self._open_static(n)) for n in static]
+
     def iter_blocks(
         self, bands: Sequence[str], block_rows: int | None = None
     ) -> Iterator[RasterBlock]:
@@ -423,14 +465,26 @@ class BioclimStack:
         rows = block_rows or max(1, BLOCK_CELLS // max(self.width, 1))
         col0 = int(self._window.col_off) if self._window is not None else 0
         row0 = int(self._window.row_off) if self._window is not None else 0
-        with ExitStack() as es:
-            src = es.enter_context(rasterio.open(self.path))
-            layers = [es.enter_context(self._open_static(n)) for n in static]
+
+        def read(
+            src: Any, layers: list[Any], win: Window
+        ) -> tuple[np.ndarray | None, list[np.ndarray]]:
+            clim = self._masked(src.read(idx, window=win)) if climate else None
+            return clim, [self._masked(ds.read(1, window=win), ds.nodata) for ds in layers]
+
+        def reopen_and_read(win: Window) -> tuple[np.ndarray | None, list[np.ndarray]]:
+            with self._open_readers(static) as (src, layers):
+                return read(src, layers, win)
+
+        with self._open_readers(static) as (src, layers):
             for row_off in range(0, self.height, rows):
                 h = min(rows, self.height - row_off)
                 win = Window(col0, row0 + row_off, self.width, h)
-                clim = self._masked(src.read(idx, window=win)) if climate else None
-                stat = [self._masked(ds.read(1, window=win), ds.nodata) for ds in layers]
+                try:
+                    clim, stat = read(src, layers, win)
+                except RasterioIOError as exc:
+                    log.warning("Raster block read failed (%s); reopening", exc.__cause__ or exc)
+                    clim, stat = with_read_retries(lambda win=win: reopen_and_read(win))
                 parts = [
                     clim[i] if kind == "c" and clim is not None else stat[i] for kind, i in order
                 ]
@@ -441,6 +495,7 @@ class BioclimStack:
                 )
                 yield RasterBlock(row_off, h, self.width, src.window_transform(win), data)
 
+    @retry_reads
     def read_overview(
         self, bands: Sequence[str], max_width: int = 1440
     ) -> tuple[np.ndarray, Affine]:
@@ -492,6 +547,7 @@ def _default_mask(arr: np.ndarray, nodata: float | None) -> np.ndarray:
     return arr
 
 
+@retry_reads
 def read_raster_overview(
     path: Path,
     indexes: Sequence[int] | int = 1,
@@ -528,6 +584,7 @@ def _sample_dataset(
     return out
 
 
+@retry_reads
 def sample_raster_file(
     path: Path, lon: Sequence[float], lat: Sequence[float], band: int = 1
 ) -> np.ndarray:
@@ -841,7 +898,8 @@ def bias_layer_on_grid(
             )
 
             def read(window: Window) -> np.ndarray:
-                raw = _default_mask(ds.read(1, window=window), ds.nodata)
+                data = with_read_retries(lambda: ds.read(1, window=window))
+                raw = _default_mask(data, ds.nodata)
                 return _bias_transform(raw, entry)
 
             yield read

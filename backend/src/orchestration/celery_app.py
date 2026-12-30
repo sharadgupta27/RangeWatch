@@ -17,6 +17,7 @@ celery_app = Celery(
 )
 celery_app.conf.update(
     task_acks_late=True,
+    broker_transport_options={"visibility_timeout": settings.celery_visibility_timeout_seconds},
     worker_prefetch_multiplier=1,
     task_track_started=True,
     task_serializer="json",
