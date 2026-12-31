@@ -105,6 +105,9 @@ class Settings(BaseSettings):
     # | fixed (with SDM_THRESHOLD_VALUE). Every rule is computed and logged per version.
     threshold_rule: str = "p10"
     threshold_value: float | None = None
+    # Spatial CV blocks (docs/adr/0005-presence-anchored-cv-blocks.md): geographic |
+    # presence_balanced (equal presence counts per block; trains tightly clustered species).
+    cv_blocks: str = "geographic"
     # Algorithm: maxent | ensemble (MaxEnt + GLM/GAM/RF/BRT with pseudo-absences) |
     # integrated (presence-only + survey presence–absence data; experimental, see
     # docs/adr/0002-integrated-sdm.md). Logged per version.

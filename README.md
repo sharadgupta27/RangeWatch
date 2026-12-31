@@ -652,6 +652,11 @@ bulletin; *Model insights* tab):
   sensitivity = specificity, minimum training presence, fixed) with training sensitivity and
   background specificity; the configured rule binarises the zones. Each rule is also a binary
   map layer and a COG download.
+- `SDM_CV_BLOCKS` ([ADR 0005](docs/adr/0005-presence-anchored-cv-blocks.md)): `geographic`
+  (default) clusters presences and background together, which leaves no usable folds for
+  species confined to a small part of the background region; `presence_balanced` cuts the
+  presences into contiguous blocks of equal size, shared by every algorithm. If no two spatial
+  blocks can be evaluated, training stops with an error; random folds are never used.
 - Response curves (partial dependence, any algorithm) and a **limiting-factor** map (Elith et
   al. 2010: the predictor whose change to its presence mean would raise suitability most).
 - `SDM_ALGORITHM=ensemble`: MaxEnt plus GLM, GAM (spline logistic), down-sampled random forest
@@ -794,7 +799,7 @@ SHA-256 is part of the lineage. The nightly sweep does not count as a request.
 | Transferability caveat       | `TRANSFERABILITY_CAVEAT` in every model's metrics → UI banner, map badge, bulletin                                                                             |
 | MESS alongside projections   | `evaluation.mess` → `mess.tif` + `extrapolation.tif`; layers endpoint always pairs them; MESS overlay on by default; hatched in the bulletin. exDet / MOP / Shape / AOA (`evaluation.ExtrapolationReference`) → `exdet.tif`, `mop.tif`, `shape.tif`, `aoa_di.tif`, `consensus.tif`; map views, consensus overlay, bulletin table + map |
 | Prefer Model B               | `maxent_trainer.select_model_type`; Model A labelled lower-confidence in API, UI, bulletin                                                                      |
-| Spatial block CV             | `elapid.GeographicKFold` (`maxent_trainer.spatial_block_cv`)                                                                                                  |
+| Spatial block CV             | `maxent_trainer.spatial_block_cv` on the blocks of `cv_fold_ids` (`SDM_CV_BLOCKS`: `elapid.GeographicKFold` or balanced presence blocks, ADR 0005); never random |
 | CBI with AUC/TSS             | `evaluation.continuous_boyce_index`; shown first in the UI                                                                                                      |
 | Native range never automated | draft-only heuristics; training gated on confirmation; editable deck.gl layer                                                                                     |
 | Severity not a black box     | `severity_index.py` documents each component; weights and confidence thresholds configurable in the UI and printed in the bulletin footnote; the extrapolation consensus (MESS for older models) affects *confidence*, never the score |

@@ -2312,6 +2312,7 @@ class SpeciesPipeline:
                 "thin_method": self.training_config.thin_method,
                 "thin_distance_km": (info.get("thinning") or {}).get("distance_km", "n/a"),
                 "threshold_rule": self.training_config.threshold_rule,
+                "cv_blocks": self.training_config.cv_blocks,
                 "pseudo_absence_strategy": (info.get("pseudo_absences") or {}).get(
                     "strategy", "none"
                 ),
@@ -3122,6 +3123,8 @@ class SpeciesPipeline:
             tune=False,
             feature_classes=mv.metrics["feature_classes"],
             beta_multiplier=mv.metrics["beta_multiplier"],
+            # The version's own CV blocks: its metrics are compared with the refit's.
+            cv_blocks=repro.get("training_config", {}).get("cv_blocks", "geographic"),
             seed=int(repro.get("training_config", {}).get("seed", self.training_config.seed)),
         )
         self.progress(

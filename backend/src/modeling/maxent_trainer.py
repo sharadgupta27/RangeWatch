@@ -31,7 +31,7 @@ binary zones) and partial-dependence response curves (modeling/response.py).
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -50,6 +50,7 @@ from src.features.sampling_bias import (
 from src.features.thinning import THIN_METHODS
 from src.modeling.algorithms import (
     ALGORITHMS,
+    BalancedPresenceBlocks,
     MemberResult,
     WeightedEnsemble,
     ensemble_weights,
@@ -88,6 +89,9 @@ WALLACE_TUNING_GRID: tuple[tuple[str, float], ...] = tuple(
 MIN_INTRODUCED_FOR_MODEL_B = 5
 ALGORITHM_MODES = ("maxent", "ensemble", "integrated", "ppm")
 PPM_BIAS_MODES = ("offset", "estimated", "shared")
+# How spatial CV blocks are drawn (docs/adr/0005-presence-anchored-cv-blocks.md).
+CV_BLOCKS = ("geographic", "presence_balanced")
+MIN_FOLD_TRAIN_PRESENCES = 5
 PSEUDO_ABSENCE_STRATEGIES = ("background", "disk", "environmental_profile", "completeness")
 
 TRANSFERABILITY_CAVEAT = (
@@ -105,6 +109,10 @@ class TrainingConfig:
     tune: bool = True
     tuning_grid: tuple[tuple[str, float], ...] = WALLACE_TUNING_GRID
     n_folds: int = 4
+    # Spatial CV blocks (ADR 0005): "geographic" (elapid.GeographicKFold on presences and
+    # background together for MaxEnt; k-means of the presences for the other algorithms) |
+    # "presence_balanced" (contiguous blocks with equal presence counts, for every algorithm).
+    cv_blocks: str = "geographic"
     n_background: int = 10_000
     background_buffer_km: float = 500.0
     # "target_group" (preferred: background mirrors the observer bias of the presences, drawn
@@ -179,6 +187,7 @@ class TrainingConfig:
             (self.pseudo_absence_strategy, PSEUDO_ABSENCE_STRATEGIES, "pseudo_absence_strategy"),
             (self.thin_method, THIN_METHODS, "thin_method"),
             (self.ppm_bias, PPM_BIAS_MODES, "ppm_bias"),
+            (self.cv_blocks, CV_BLOCKS, "cv_blocks"),
         ):
             if value not in allowed:
                 raise ValueError(f"{name} must be one of {allowed}, not {value!r}")
@@ -201,6 +210,7 @@ class TrainingConfig:
             "tune": self.tune,
             "tuning_grid": [list(g) for g in self.tuning_grid],
             "n_folds": self.n_folds,
+            "cv_blocks": self.cv_blocks,
             "n_background": self.n_background,
             "background_buffer_km": self.background_buffer_km,
             "background_method": self.background_method,
@@ -401,7 +411,8 @@ def _fit(model: elapid.MaxentModel, x: pd.DataFrame, y: np.ndarray, w: np.ndarra
 
 
 def spatial_fold_ids(points: gpd.GeoSeries, n_folds: int, seed: int) -> np.ndarray:
-    """Spatial CV fold of every row — the same deterministic split `spatial_block_cv` uses."""
+    """Fold of every row under `cv_blocks="geographic"`: geographic clusters of all points.
+    Call `cv_fold_ids`, which honours the configured blocks, rather than this."""
     ids = np.zeros(len(points), dtype=int)
     splitter = elapid.GeographicKFold(n_splits=n_folds, random_state=seed)
     for i, (_, te) in enumerate(splitter.split(points)):
@@ -409,23 +420,103 @@ def spatial_fold_ids(points: gpd.GeoSeries, n_folds: int, seed: int) -> np.ndarr
     return ids
 
 
+class NoUsableFoldsError(ValueError):
+    """Spatial CV cannot evaluate this data set. Training stops: no model is published without
+    spatial CV metrics, and random folds are never used instead."""
+
+
+def _no_usable_folds(data: TrainingData, cfg: TrainingConfig) -> NoUsableFoldsError:
+    n_sites = len(np.unique(np.column_stack([data.presence_lon, data.presence_lat]), axis=0))
+    hint = (
+        "At least two spatial blocks are needed, each with test presences and background, and "
+        f"{MIN_FOLD_TRAIN_PRESENCES} presences outside it to train on; add records from other "
+        "localities or widen the background region"
+        if cfg.cv_blocks == "presence_balanced"
+        else "The presences may occupy too small a part of the background region; "
+        "SDM_CV_BLOCKS=presence_balanced draws the blocks from the presences (ADR 0005)"
+    )
+    return NoUsableFoldsError(
+        f"Spatial cross-validation produced no usable folds (cv_blocks={cfg.cv_blocks}, "
+        f"k={cfg.n_folds}; {data.n_presence} presences at {n_sites} locations, "
+        f"{data.n_background} background points). {hint}."
+    )
+
+
+def balanced_blocks(data: TrainingData, cfg: TrainingConfig) -> BalancedPresenceBlocks:
+    """The most balanced presence blocks, at most `n_folds`, that are all usable as test folds:
+    fewer, larger blocks are tried down to 2, then training stops (never random folds)."""
+    negatives = [(data.background_lon, data.background_lat)]
+    if data.absence_lon is not None and data.absence_lat is not None and len(data.absence_lon):
+        negatives.append((data.absence_lon, data.absence_lat))
+    for k in range(cfg.n_folds, 1, -1):
+        blocks = BalancedPresenceBlocks.fit(data.presence_lon, data.presence_lat, k)
+        n = blocks.n_blocks
+        if n < 2:
+            break  # a single location
+        n_test = np.bincount(blocks.assign(data.presence_lon, data.presence_lat), minlength=n)
+        if (data.n_presence - n_test).min() >= MIN_FOLD_TRAIN_PRESENCES and all(
+            np.bincount(blocks.assign(lon, lat), minlength=n).min() >= 1 for lon, lat in negatives
+        ):
+            return blocks
+    raise _no_usable_folds(data, cfg)
+
+
+@dataclass(frozen=True)
+class PresenceBlocks:
+    """Blocks anchored on the presences, used by the ensemble, integrated and ppm models."""
+
+    k: int
+    label: str
+    assign: Callable[[np.ndarray, np.ndarray], np.ndarray]
+
+
+def _balanced_label(k: int, cfg: TrainingConfig) -> str:
+    asked = "" if k == cfg.n_folds else f"; {cfg.n_folds} requested"
+    return f"balanced contiguous blocks of the presences, k={k}{asked}"
+
+
+def presence_blocks(data: TrainingData, cfg: TrainingConfig) -> PresenceBlocks:
+    if cfg.cv_blocks == "presence_balanced":
+        blocks = balanced_blocks(data, cfg)
+        return PresenceBlocks(blocks.n_blocks, _balanced_label(blocks.n_blocks, cfg), blocks.assign)
+    plon, plat = data.presence_lon, data.presence_lat
+    return PresenceBlocks(
+        cfg.n_folds,
+        f"k-means blocks of the presences, k={cfg.n_folds}",
+        lambda lon, lat: spatial_block_ids(lon, lat, plon, plat, cfg.n_folds, cfg.seed),
+    )
+
+
+def cv_fold_ids(data: TrainingData, cfg: TrainingConfig) -> tuple[np.ndarray, str]:
+    """Fold of every `_stack_xy` row (presences, then background) and a label of the method:
+    the MaxEnt tuning folds, also used for the MOP / Shape / AOA thresholds of every algorithm."""
+    if cfg.cv_blocks == "presence_balanced":
+        blocks = balanced_blocks(data, cfg)
+        ids = np.r_[
+            blocks.assign(data.presence_lon, data.presence_lat),
+            blocks.assign(data.background_lon, data.background_lat),
+        ]
+        return ids, _balanced_label(blocks.n_blocks, cfg)
+    ids = spatial_fold_ids(_stack_xy(data)[2], cfg.n_folds, cfg.seed)
+    return ids, f"elapid.GeographicKFold, k={cfg.n_folds}"
+
+
 def spatial_block_cv(
     x: pd.DataFrame,
     y: np.ndarray,
-    points: gpd.GeoSeries,
+    fold_ids: np.ndarray,
     feature_classes: str,
     beta: float,
-    n_folds: int,
     seed: int,
     weights: np.ndarray | None = None,
 ) -> list[FoldMetrics]:
-    """Spatial k-fold CV: folds are geographic clusters (elapid.GeographicKFold), never random.
+    """Spatial k-fold CV on the blocks of `cv_fold_ids`, never on random folds.
     Training folds use the observation weights; test metrics are unweighted."""
     folds: list[FoldMetrics] = []
-    splitter = elapid.GeographicKFold(n_splits=n_folds, random_state=seed)
-    for i, (tr, te) in enumerate(splitter.split(points)):
+    for i in np.unique(fold_ids).tolist():
+        tr, te = np.flatnonzero(fold_ids != i), np.flatnonzero(fold_ids == i)
         y_tr, y_te = y[tr], y[te]
-        if y_tr.sum() < 5 or y_te.sum() < 1 or (1 - y_te).sum() < 1:
+        if y_tr.sum() < MIN_FOLD_TRAIN_PRESENCES or y_te.sum() < 1 or (1 - y_te).sum() < 1:
             log.debug("Skipping degenerate spatial fold %d", i)
             continue
         model = _make_model(feature_classes, beta, seed)
@@ -455,7 +546,8 @@ def _check_presences(data: TrainingData, cfg: TrainingConfig) -> None:
 
 def train_maxent(data: TrainingData, model_type: ModelType, cfg: TrainingConfig) -> TrainingResult:
     _check_presences(data, cfg)
-    x, y, pts, w = _stack_xy(data)
+    x, y, _, w = _stack_xy(data)
+    fold_ids, fold_label = cv_fold_ids(data, cfg)
 
     grid = cfg.tuning_grid if cfg.tune else ((cfg.feature_classes, cfg.beta_multiplier),)
     tuning: list[dict[str, Any]] = []
@@ -463,7 +555,7 @@ def train_maxent(data: TrainingData, model_type: ModelType, cfg: TrainingConfig)
     best_cfg = grid[0]
     best_folds: list[FoldMetrics] = []
     for fc, rm in grid:
-        folds = spatial_block_cv(x, y, pts, fc, rm, cfg.n_folds, cfg.seed, w)
+        folds = spatial_block_cv(x, y, fold_ids, fc, rm, cfg.seed, w)
         summary = summarize_folds(folds) if folds else {}
         tuning.append(
             {"feature_classes": fc, "beta_multiplier": rm, "n_folds": len(folds), **summary}
@@ -475,7 +567,7 @@ def train_maxent(data: TrainingData, model_type: ModelType, cfg: TrainingConfig)
         if folds and score > best:
             best, best_cfg, best_folds = score, (fc, rm), folds
     if not best_folds:
-        raise ValueError("Spatial cross-validation produced no usable folds")
+        raise _no_usable_folds(data, cfg)
 
     fc, rm = best_cfg
     fitted = _make_model(fc, rm, cfg.seed)
@@ -492,7 +584,7 @@ def train_maxent(data: TrainingData, model_type: ModelType, cfg: TrainingConfig)
         fc,
         rm,
         algorithm="maxent",
-        cv_method=f"spatial block CV (elapid.GeographicKFold, k={cfg.n_folds})",
+        cv_method=f"spatial block CV ({fold_label})",
         extra={},
     )
 
@@ -514,7 +606,7 @@ def _finalize(
 ) -> TrainingResult:
     """Shared tail of every algorithm: bias conditioning, thresholds (all rules), training
     AUC, response curves and the climate-only extrapolation references."""
-    x, y, pts, w = _stack_xy(data)
+    x, y, _, w = _stack_xy(data)
     climate = x[data.predictors]
     model: Any = (
         BiasConditionedModel(fitted, data.predictors, data.bias_covariates)
@@ -550,7 +642,7 @@ def _finalize(
         extrapolation_reference=ExtrapolationReference.build(
             data.predictors,
             climate.to_numpy(),
-            folds=spatial_fold_ids(pts, cfg.n_folds, cfg.seed),
+            folds=cv_fold_ids(data, cfg)[0],
             weights=[importance[p] for p in data.predictors],
             mop_percentage=cfg.mop_percentage,
         ),
@@ -623,16 +715,17 @@ def train_ensemble(
     fc = tuned.feature_classes if tuned else cfg.feature_classes
     rm = tuned.beta_multiplier if tuned else cfg.beta_multiplier
 
-    plon, plat, k = data.presence_lon, data.presence_lat, cfg.n_folds
-    pres_ids = spatial_block_ids(plon, plat, plon, plat, k, cfg.seed)
-    bg_ids = spatial_block_ids(data.background_lon, data.background_lat, plon, plat, k, cfg.seed)
+    blocks = presence_blocks(data, cfg)
+    k = blocks.k
+    pres_ids = blocks.assign(data.presence_lon, data.presence_lat)
+    bg_ids = blocks.assign(data.background_lon, data.background_lat)
     pres_x = data.presence_x[cols].reset_index(drop=True)
     bg_x = data.background_x[cols].reset_index(drop=True)
     if has_pa:
         assert data.absence_x is not None
         assert data.absence_lon is not None and data.absence_lat is not None
         ab_x = data.absence_x[cols].reset_index(drop=True)
-        ab_ids = spatial_block_ids(data.absence_lon, data.absence_lat, plon, plat, k, cfg.seed)
+        ab_ids = blocks.assign(data.absence_lon, data.absence_lat)
     else:  # MaxEnt-only ensemble: tested against the background
         ab_x, ab_ids = bg_x, bg_ids
     pa_x = pd.concat([pres_x, ab_x], ignore_index=True)
@@ -719,7 +812,7 @@ def train_ensemble(
             evaluate_fold(i, int((pres_ids != i).sum()), np.asarray(p_te), np.asarray(a_te))
         )
     if not ens_folds:
-        raise ValueError("Spatial cross-validation produced no usable ensemble folds")
+        raise _no_usable_folds(data, cfg)
     full_importance = permutation_importance(
         ensemble.predict, x[cols], y, cols, cfg.importance_repeats, cfg.seed
     )
@@ -736,7 +829,7 @@ def train_ensemble(
         rm,
         algorithm="ensemble",
         cv_method=(
-            f"spatial block CV (k-means blocks of the presences, k={k}); every member and the "
+            f"spatial block CV ({blocks.label}); every member and the "
             f"ensemble tested on held-out presences vs held-out {test_set}"
         ),
         extra={
@@ -777,10 +870,11 @@ def train_integrated(
     po_x = data.presence_x[cols].reset_index(drop=True)
     q_x = data.background_x[cols].reset_index(drop=True)
     sv_x = data.survey_x[preds].reset_index(drop=True)
-    plon, plat, k = data.presence_lon, data.presence_lat, cfg.n_folds
-    po_ids = spatial_block_ids(plon, plat, plon, plat, k, cfg.seed)
-    q_ids = spatial_block_ids(data.background_lon, data.background_lat, plon, plat, k, cfg.seed)
-    sv_ids = spatial_block_ids(data.survey_lon, data.survey_lat, plon, plat, k, cfg.seed)
+    blocks = presence_blocks(data, cfg)
+    k = blocks.k
+    po_ids = blocks.assign(data.presence_lon, data.presence_lat)
+    q_ids = blocks.assign(data.background_lon, data.background_lat)
+    sv_ids = blocks.assign(data.survey_lon, data.survey_lat)
 
     def fit(po_m: np.ndarray, q_m: np.ndarray, sv_m: np.ndarray) -> dict[str, Any]:
         return fit_integrated(
@@ -805,7 +899,7 @@ def train_integrated(
         else:
             survey_auc.append(None)
     if not folds:
-        raise ValueError("Spatial cross-validation produced no usable folds")
+        raise _no_usable_folds(data, cfg)
     fitted = fit(np.ones(len(po_x), bool), np.ones(len(q_x), bool), np.ones(len(sv_x), bool))
     model = fitted["model"]
     x, y, _, _ = _stack_xy(data)
@@ -825,7 +919,7 @@ def train_integrated(
         cfg.integrated_l2,
         algorithm="integrated",
         cv_method=(
-            f"spatial block CV (k-means blocks of the presences, k={k}): presence-only test "
+            f"spatial block CV ({blocks.label}): presence-only test "
             "presences vs background; survey AUC on held-out survey records"
         ),
         extra={
@@ -851,9 +945,10 @@ def train_ppm(data: TrainingData, model_type: ModelType, cfg: TrainingConfig) ->
     cols = data.model_columns
     po_x = data.presence_x[cols].reset_index(drop=True)
     q_x = data.background_x[cols].reset_index(drop=True)
-    plon, plat, k = data.presence_lon, data.presence_lat, cfg.n_folds
-    po_ids = spatial_block_ids(plon, plat, plon, plat, k, cfg.seed)
-    q_ids = spatial_block_ids(data.background_lon, data.background_lat, plon, plat, k, cfg.seed)
+    blocks = presence_blocks(data, cfg)
+    k = blocks.k
+    po_ids = blocks.assign(data.presence_lon, data.presence_lat)
+    q_ids = blocks.assign(data.background_lon, data.background_lat)
 
     def fit(po_m: np.ndarray, q_m: np.ndarray) -> dict[str, Any]:
         return fit_ppm(PpmData(preds, po_x[po_m], q_x[q_m], fixed, free), l2=cfg.ppm_l2)
@@ -873,7 +968,7 @@ def train_ppm(data: TrainingData, model_type: ModelType, cfg: TrainingConfig) ->
             )
         )
     if not folds:
-        raise ValueError("Spatial cross-validation produced no usable folds")
+        raise _no_usable_folds(data, cfg)
     everything = np.ones(len(po_x), bool), np.ones(len(q_x), bool)
     fitted = fit(*everything)
     model = fitted["model"]
@@ -898,7 +993,7 @@ def train_ppm(data: TrainingData, model_type: ModelType, cfg: TrainingConfig) ->
         cfg.ppm_l2,
         algorithm="ppm",
         cv_method=(
-            f"spatial block CV (k-means blocks of the presences, k={k}): test presences vs "
+            f"spatial block CV ({blocks.label}): test presences vs "
             "test quadrature points, offset dropped"
         ),
         extra={

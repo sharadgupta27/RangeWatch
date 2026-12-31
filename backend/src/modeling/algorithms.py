@@ -166,6 +166,11 @@ def fit_pa_member(
     return AveragedModel(models)
 
 
+def _unit_xyz(lon: np.ndarray, lat: np.ndarray) -> np.ndarray:
+    lo, la = np.deg2rad(np.asarray(lon, "float64")), np.deg2rad(np.asarray(lat, "float64"))
+    return np.column_stack([np.cos(la) * np.cos(lo), np.cos(la) * np.sin(lo), np.sin(la)])
+
+
 def spatial_block_ids(
     lon: np.ndarray,
     lat: np.ndarray,
@@ -178,16 +183,71 @@ def spatial_block_ids(
     presences, on the unit sphere so the dateline is no edge); each point joins the nearest
     cluster. Same idea as elapid.GeographicKFold, but stable across data sets."""
 
-    def xyz(lo: np.ndarray, la: np.ndarray) -> np.ndarray:
-        lo_r, la_r = np.deg2rad(np.asarray(lo, "float64")), np.deg2rad(np.asarray(la, "float64"))
-        return np.column_stack(
-            [np.cos(la_r) * np.cos(lo_r), np.cos(la_r) * np.sin(lo_r), np.sin(la_r)]
-        )
-
-    anchors = xyz(anchor_lon, anchor_lat)
+    anchors = _unit_xyz(anchor_lon, anchor_lat)
     k = max(2, min(n_folds, len(anchors)))
     km = KMeans(n_clusters=k, n_init=10, random_state=seed).fit(anchors)
-    return km.predict(xyz(lon, lat))
+    return km.predict(_unit_xyz(lon, lat))
+
+
+# Presences closer than this along a split axis (unit sphere; ~6 µm) count as one location.
+_SAME_LOCATION = 1e-12
+
+
+@dataclass(frozen=True)
+class BalancedPresenceBlocks:
+    """Contiguous spatial blocks holding (nearly) equal numbers of presences (ADR 0005).
+
+    The presences are split recursively at a quantile of their principal axis, on the unit
+    sphere so the dateline is no edge. The cuts are planes, so they also divide everything
+    around the presences: any point (background, pseudo-absence, survey site) belongs to the
+    block on its side of every cut. No random numbers are involved, and presences at one
+    location always share a block; blocks are unequal, or fewer than asked, only for that
+    reason."""
+
+    n_blocks: int
+    # A block id, or (axis, cut, subtree at or below the cut, subtree above it).
+    tree: Any
+
+    @classmethod
+    def fit(cls, lon: np.ndarray, lat: np.ndarray, n_blocks: int) -> BalancedPresenceBlocks:
+        n_leaves = 0
+
+        def grow(pts: np.ndarray, k: int) -> Any:
+            nonlocal n_leaves
+            if k > 1 and len(pts) > 1:
+                centred = pts - pts.mean(axis=0)
+                axis = np.linalg.eigh(centred.T @ centred)[1][:, -1]
+                axis = axis * np.sign(axis[np.argmax(np.abs(axis))])  # eigenvector sign is free
+                proj = pts @ axis
+                s = np.sort(proj)
+                cuts = np.flatnonzero(np.diff(s) > _SAME_LOCATION) + 1
+                if cuts.size:
+                    low = k // 2
+                    at = cuts[np.argmin(np.abs(cuts - len(pts) * low / k))]
+                    cut = float((s[at - 1] + s[at]) / 2)
+                    below = proj <= cut
+                    return (axis, cut, grow(pts[below], low), grow(pts[~below], k - low))
+            n_leaves += 1
+            return n_leaves - 1
+
+        tree = grow(_unit_xyz(lon, lat), n_blocks)
+        return cls(n_leaves, tree)
+
+    def assign(self, lon: np.ndarray, lat: np.ndarray) -> np.ndarray:
+        pts = _unit_xyz(lon, lat)
+        ids = np.zeros(len(pts), dtype=int)
+
+        def walk(node: Any, rows: np.ndarray) -> None:
+            if isinstance(node, int):
+                ids[rows] = node
+                return
+            axis, cut, low, high = node
+            below = pts[rows] @ axis <= cut
+            walk(low, rows[below])
+            walk(high, rows[~below])
+
+        walk(self.tree, np.arange(len(pts)))
+        return ids
 
 
 @dataclass
