@@ -137,7 +137,7 @@ services:
     depends_on: [api, titiler, pg_tileserv]
 
   # S3-compatible remote for DVC, which versions the global static layer (data/bioclim/*).
-  # Opt-in:  docker compose --profile dvc up -d dvc-remote   (see README "Data versioning").
+  # Opt-in:  docker compose --profile dvc up -d dvc-remote   (see docs/REFERENCE.md "Data versioning").
   # Objects are plain files in the `dvcstore` volume. No default keys: set SDM_DVC_ACCESS_KEY /
   # SDM_DVC_SECRET_KEY in .env (the DVC client reads its copy from .dvc/config.local).
   dvc-remote:

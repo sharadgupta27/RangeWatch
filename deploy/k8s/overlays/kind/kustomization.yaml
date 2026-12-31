@@ -3,7 +3,7 @@
 #   docker tag species_distribution_mlops-frontend:latest sdm-frontend:dev
 #   kind create cluster --name sdm
 #   kind load docker-image sdm-backend:dev sdm-frontend:dev --name sdm
-#     (Docker Desktop's multi-platform store breaks this — see README for the
+#     (Docker Desktop's multi-platform store breaks this — see docs/REFERENCE.md for the
 #      `docker save --platform linux/amd64 | ctr images import` workaround)
 #   kubectl apply -k deploy/k8s/overlays/kind
 #   kubectl -n sdm port-forward svc/gateway 8088:80      # → http://localhost:8088
