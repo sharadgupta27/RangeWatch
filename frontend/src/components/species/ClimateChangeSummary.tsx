@@ -75,15 +75,19 @@ const VARPART_COLORS: Record<string, string> = {
   residual: 'bg-slate-400',
 }
 
+export function hasClimateChangeSummary(layers: LayerSet): boolean {
+  return rangeChangeRows(layers).length > 0 || (layers.variance_partition ?? []).length > 0
+}
+
 /** Range-change table per SSP × period plus the GCM / SSP variance partition (scenario card). */
 export function ClimateChangeSummary({ layers }: { layers: LayerSet }) {
   const rows = rangeChangeRows(layers)
   const partitions = layers.variance_partition ?? []
-  if (rows.length === 0 && partitions.length === 0) return null
+  if (!hasClimateChangeSummary(layers)) return null
   const elevationReason = rows.find((r) => r.scenario.range_change?.elevation_reason)?.scenario
     .range_change?.elevation_reason
   return (
-    <div className="space-y-3 border-t pt-3 text-xs">
+    <div className="min-w-0 space-y-3 border-t pt-3 text-xs xl:border-t-0 xl:pt-0">
       {rows.length > 0 && (
         <section className="space-y-1.5">
           <div className="font-medium">Range change vs. present</div>
@@ -108,7 +112,7 @@ export function ClimateChangeSummary({ layers }: { layers: LayerSet }) {
                 return (
                   <TableRow key={s.id}>
                     <TableCell className="font-mono">{ssp}</TableCell>
-                    <TableCell className="font-mono">{period}</TableCell>
+                    <TableCell className="font-mono whitespace-nowrap">{period}</TableCell>
                     <TableCell>
                       <button
                         type="button"

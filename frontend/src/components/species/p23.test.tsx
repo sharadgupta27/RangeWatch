@@ -4,7 +4,7 @@ import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { LayerSet, ModelVersionDetail, RasterLayer } from '@/api/types'
-import { productLayers, resolveProjection } from '@/components/maps/DualMapView'
+import { productLayers, resolveProjection } from '@/components/maps/projection'
 import { TooltipProvider } from '@/components/ui/tooltip'
 
 import { AlgorithmCard, MonitoringProductsCard, ThresholdsCard } from './ModelInsightsCard'

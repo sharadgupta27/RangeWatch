@@ -61,7 +61,7 @@ cells lie outside the climate the model was trained on.
 
 **Extrapolation diagnostics.** MESS only asks whether some predictor is outside its training
 range. Every model also gets four more diagnostics. **Extrapolation** on the projection map
-opens any of them, and the overview tab's *Extrapolation diagnostics* card lists each one's rule,
+opens any of them, and the *Model insights* page's *Extrapolation diagnostics* card lists each one's rule,
 threshold and how much land and candidate zone it flags:
 
 | Diagnostic | What it detects | Flags a cell when |
@@ -385,7 +385,7 @@ CHELSA-BIOCLIM+ extremes), are in [ADR 0003](docs/adr/0003-chelsa-and-soil-predi
 
 ### Choosing the climate data and predictors per species
 
-The **Monitoring** tab's *Climate data & predictors* card is backed by
+The *Climate data & predictors* card (**Setup → Climate & region**) is backed by
 `PUT /api/species/{taxon_key}/environment`. It sets two things for each species.
 
 - **Climate data.** Choose from any installed version (`GET /api/bioclim/versions`): WorldClim
@@ -400,7 +400,7 @@ The **Monitoring** tab's *Climate data & predictors* card is backed by
 Changing either flags a retrain. Each version's lineage records the climate family, its baseline
 and resolution, and the requested, dropped, used and present-only predictors.
 
-**Which variables matter differs between species.** The **Model** tab's *Predictor-set comparison*
+**Which variables matter differs between species.** The *Predictor-set comparison* (**Model → Sensitivity studies**)
 (`POST /api/species/{taxon_key}/predictor-comparison`) refits the current version's exact
 training points with candidate sets: temperature, precipitation, + humidity/wind, + water
 balance, + growing season, + soil, and all. It ranks them by spatial-CV CBI, then AUC, and marks
@@ -430,7 +430,7 @@ Design and data facts are in [ADR 0003](docs/adr/0003-chelsa-and-soil-predictors
 `build-chelsa` downloads CHELSA V2.1 BIO1–19 (1981–2010), applies each file's declared
 scale/offset, converts BIO3 from a ratio to WorldClim's percent, average-resamples onto the
 `--match` version's grid and masks it to that version's land cells. Set
-`SDM_CROSSCHECK_BIOCLIM_VERSION=chelsa_v1`; the **Model lineage** tab then offers a cross-check
+`SDM_CROSSCHECK_BIOCLIM_VERSION=chelsa_v1`; **Model → Sensitivity studies** then offers a cross-check
 (`POST /api/species/{taxon_key}/crosscheck`). It refits the current version on CHELSA predictors
 with the exact training set from its snapshot (same presences, background, feature classes,
 regularisation and CV seed), then reports:
@@ -712,7 +712,7 @@ These summaries are stored in the version's artifacts metadata. The layers API, 
 extrapolated shares and the transferability caveat. Older versions get them on the next
 scenario projection.
 
-**Model cards (U13).** *Model card* tab and `GET …/exports/model-card` (JSON or `?format=md`,
+**Model cards (U13).** **Results → Report & downloads** and `GET …/exports/model-card` (JSON or `?format=md`,
 also in the zip bundle): the confidence label and the transferability caveat first, then
 what the map shows, model quality, where it extrapolates, data and limitations in plain
 language — templated from the stored metrics only.
@@ -730,7 +730,7 @@ the lineage table):
   `environmental` (B4): one record per cell of a grid on the first principal axes of the
   predictors; `SDM_THIN_REPS > 1`: maximal-retention thinning (spThin).
 - `SDM_TARGET_GROUP_MATCH_SOURCE` / `_YEARS` (B1): target-group effort restricted to the
-  presences' basis of record and 5–95 % year window. *Model insights → Sampling-bias studies →
+  presences' basis of record and 5–95 % year window. *Sensitivity studies → Sampling-bias studies →
   Compare* refits with order / class / phylum target groups (and the matched variant) and
   compares spatial-CV CBI / AUC and independent-data scores; nothing is published.
 - `SDM_ALGORITHM=ppm` (B8, experimental): Poisson point process with `log(effort + 1)` as an

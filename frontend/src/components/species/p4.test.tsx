@@ -11,7 +11,7 @@ import type {
   SpeciesListOut,
   TargetGroupComparisonOut,
 } from '@/api/types'
-import { productLayers, resolveProjection } from '@/components/maps/DualMapView'
+import { productLayers, resolveProjection } from '@/components/maps/projection'
 import { TooltipProvider } from '@/components/ui/tooltip'
 
 import { independentSummary, TargetGroupTable } from './BiasStudiesCard'

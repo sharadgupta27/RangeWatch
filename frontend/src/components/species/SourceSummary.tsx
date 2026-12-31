@@ -14,8 +14,8 @@ export function SourceSummary({ sp }: { sp: SpeciesDetail }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <span className="inline-flex cursor-help items-center gap-1 text-xs">
-          <Database className="size-3" />
+        <span className="cursor-help text-xs">
+          <Database className="mr-1 inline size-3 align-[-1px]" />
           {formatCompact(sp.n_occurrences_total)} records ={' '}
           <span className="text-foreground">{formatCompact(s.gbif)} GBIF</span> +{' '}
           <span className="text-foreground">{formatCompact(s.inaturalist_direct)} iNaturalist</span>

@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 
 import type { LayerSet, RangeChangeOut, RasterLayer } from '@/api/types'
-import { productLayers, resolveProjection } from '@/components/maps/DualMapView'
+import { productLayers, resolveProjection } from '@/components/maps/projection'
 
 import { ClimateChangeSummary, rangeChangeRows, variancePartitionText } from './ClimateChangeSummary'
 

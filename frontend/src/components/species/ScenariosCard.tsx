@@ -5,10 +5,10 @@ import type { LayerSet } from '@/api/types'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { resolutionLabel } from '@/lib/utils'
+import { cn, resolutionLabel } from '@/lib/utils'
 import { mapActions } from '@/store/mapStore'
 
-import { ClimateChangeSummary } from './ClimateChangeSummary'
+import { ClimateChangeSummary, hasClimateChangeSummary } from './ClimateChangeSummary'
 
 const pct = (v: number) => `${(v * 100).toFixed(1)}%`
 
@@ -41,7 +41,13 @@ export function ScenariosCard({
           its own extrapolation mask — future climates usually leave the training range more often.
         </CardDescription>
       </CardHeader>
-      <CardContent className="space-y-3">
+      <CardContent
+        className={cn(
+          'grid gap-x-8 gap-y-3',
+          hasClimateChangeSummary(layers) && 'xl:grid-cols-[minmax(0,1fr)_minmax(0,1.7fr)]',
+        )}
+      >
+        <div className="min-w-0 space-y-3">
         {available.length === 0 ? (
           <p className="text-xs text-muted-foreground">
             No scenarios are registered for this model's bioclim version. An operator can add one
@@ -82,8 +88,8 @@ export function ScenariosCard({
           <p className="text-xs text-muted-foreground">
             Not projectable: this model{' '}
             {Object.values(unavailable)[0]}. It maps the present distribution only; to project
-            futures, retrain with predictors that have future data (Monitoring → Climate data &amp;
-            predictors).
+            futures, retrain with predictors that have future data (Setup → Climate &amp;
+            region).
           </p>
         )}
         {ensembles.length > 0 && (
@@ -131,7 +137,6 @@ export function ScenariosCard({
             })}
           </div>
         )}
-        <ClimateChangeSummary layers={layers} />
         {missing.length > 0 && (
           <Button size="sm" onClick={() => project.mutate()} disabled={project.isPending || jobActive}>
             {project.isPending || jobActive ? <Loader2 className="animate-spin" /> : <CloudSun />}
@@ -139,6 +144,8 @@ export function ScenariosCard({
           </Button>
         )}
         {project.isError && <p className="text-xs text-destructive">{project.error.message}</p>}
+        </div>
+        <ClimateChangeSummary layers={layers} />
       </CardContent>
     </Card>
   )
