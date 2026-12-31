@@ -3,23 +3,13 @@ import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
 import { useSelector } from '@tanstack/react-store'
 import {
   ArrowLeft,
-  BellRing,
   ChevronRight,
   DatabaseZap,
-  FileText,
-  FlaskConical,
-  Gauge,
-  GitBranch,
   Leaf,
-  ListTree,
   Loader2,
-  MapPinned,
   PenLine,
   Play,
   RefreshCw,
-  ShieldCheck,
-  SlidersHorizontal,
-  Sparkles,
   Thermometer,
 } from 'lucide-react'
 import { useEffect, useRef } from 'react'
@@ -74,29 +64,17 @@ import { SeverityConfigForm } from '@/components/species/SeverityConfigForm'
 import { SeverityPanel } from '@/components/species/SeverityPanel'
 import { SourceSummary } from '@/components/species/SourceSummary'
 import { StatusBadge } from '@/components/species/StatusBadge'
+import { WorkspaceNav } from '@/components/species/WorkspaceNav'
+import { TAB_IDS, type Tab } from '@/components/species/workspaceTabs'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Tabs, TabsContent } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { mapActions, mapStore } from '@/store/mapStore'
 
-const TABS = [
-  'overview',
-  'card',
-  'model',
-  'monitoring',
-  'native-range',
-  'severity',
-  'lineage',
-  'occurrences',
-  'quality',
-  'independent',
-] as const
-type Tab = (typeof TABS)[number]
-
-const searchSchema = z.object({ tab: z.enum(TABS).optional().catch(undefined) })
+const searchSchema = z.object({ tab: z.enum(TAB_IDS).optional().catch(undefined) })
 
 export const Route = createFileRoute('/species/$taxonKey')({
   params: {
@@ -218,7 +196,7 @@ function SpeciesWorkspace() {
             <Leaf className="size-6 text-muted-foreground" />
           </span>
         )}
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 basis-60">
           <div className="flex items-center gap-1 text-xs text-muted-foreground">
             <Link to="/" className="hover:text-foreground">Registry</Link>
             <ChevronRight className="size-3" />
@@ -239,14 +217,14 @@ function SpeciesWorkspace() {
         <div className="flex flex-wrap items-center gap-2">
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button variant="ghost" size="sm" onClick={() => setTab('monitoring')}>
+              <Button variant="ghost" size="sm" onClick={() => setTab('climate')}>
                 <Thermometer /> {climateLabel}
               </Button>
             </TooltipTrigger>
             <TooltipContent>
               Climate data and predictors for the next training run
               {sp.climate_version ? ' (chosen for this species)' : ' (deployment default)'}. Click to
-              change them (Monitoring → Climate data &amp; predictors).
+              change them (Setup → Climate &amp; region).
             </TooltipContent>
           </Tooltip>
           <Button variant="outline" size="sm" onClick={() => run.mutate({})} disabled={job.active || run.isPending || !can.run}>
@@ -298,7 +276,7 @@ function SpeciesWorkspace() {
               A draft polygon was generated heuristically. Training is blocked until you confirm it.
               The model will be trained on <strong>{climateLabel}</strong>
               {sp.predictor_config.mode === 'custom' ? ' with your chosen predictors' : ''} —{' '}
-              <button type="button" className="underline" onClick={() => setTab('monitoring')}>
+              <button type="button" className="underline" onClick={() => setTab('climate')}>
                 change climate data
               </button>{' '}
               before confirming if needed.
@@ -321,18 +299,7 @@ function SpeciesWorkspace() {
 
       {/* ---------------------------------------------------------------- tabs */}
       <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)}>
-        <TabsList className="flex-wrap">
-          <TabsTrigger value="overview"><Gauge /> Overview</TabsTrigger>
-          <TabsTrigger value="card"><FileText /> Model card</TabsTrigger>
-          <TabsTrigger value="model"><Sparkles /> Model insights</TabsTrigger>
-          <TabsTrigger value="monitoring"><BellRing /> Monitoring</TabsTrigger>
-          <TabsTrigger value="native-range"><MapPinned /> Native range</TabsTrigger>
-          <TabsTrigger value="severity"><SlidersHorizontal /> Severity settings</TabsTrigger>
-          <TabsTrigger value="lineage"><GitBranch /> Model lineage</TabsTrigger>
-          <TabsTrigger value="occurrences"><ListTree /> Occurrences</TabsTrigger>
-          <TabsTrigger value="quality"><ShieldCheck /> Data quality</TabsTrigger>
-          <TabsTrigger value="independent"><FlaskConical /> Independent data</TabsTrigger>
-        </TabsList>
+        <WorkspaceNav tab={tab} onChange={setTab} />
 
         <TabsContent value="overview" className="space-y-4">
           {model.data ? (
@@ -355,9 +322,6 @@ function SpeciesWorkspace() {
                   </CardContent>
                 </Card>
               </div>
-              {model.data.projection.extrapolation && (
-                <ExtrapolationCard summary={model.data.projection.extrapolation} />
-              )}
             </>
           ) : (
             <Card>
@@ -382,36 +346,46 @@ function SpeciesWorkspace() {
                 )}
               </CardContent>
             </Card>
-            <div className="space-y-4">
-              {model.data && (
-                <Card>
-                  <CardHeader>
-                    <CardTitle>Spatial block cross-validation</CardTitle>
-                    <CardDescription>{model.data.cv_method}</CardDescription>
-                  </CardHeader>
-                  <CardContent>
-                    <CvFoldsChart folds={model.data.folds} />
-                  </CardContent>
-                </Card>
-              )}
-              <BulletinCard taxonKey={taxonKey} jobActive={job.active} />
-              {layers.data && sp.model_version > 0 && (
-                <>
-                  <ScenariosCard taxonKey={taxonKey} layers={layers.data} jobActive={job.active} />
-                  <HiresCard taxonKey={taxonKey} layers={layers.data} jobActive={job.active} />
-                </>
-              )}
-            </div>
+            {model.data && (
+              <Card>
+                <CardHeader>
+                  <CardTitle>Spatial block cross-validation</CardTitle>
+                  <CardDescription>{model.data.cv_method}</CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <CvFoldsChart folds={model.data.folds} />
+                </CardContent>
+              </Card>
+            )}
           </div>
         </TabsContent>
 
-        <TabsContent value="card">
-          {model.data ? (
-            <ModelCardPanel taxonKey={taxonKey} version={model.data.model_version} />
+        <TabsContent value="projections" className="space-y-4">
+          {layers.data && sp.model_version > 0 ? (
+            <>
+              <ScenariosCard taxonKey={taxonKey} layers={layers.data} jobActive={job.active} />
+              <HiresCard taxonKey={taxonKey} layers={layers.data} jobActive={job.active} />
+            </>
           ) : (
             <Card>
               <CardContent className="py-8 text-center text-sm text-muted-foreground">
-                The plain-language model card appears after the first training run.
+                Future-climate and high-resolution projections need a trained model.
+              </CardContent>
+            </Card>
+          )}
+        </TabsContent>
+
+        <TabsContent value="card" className="space-y-4">
+          <BulletinCard taxonKey={taxonKey} jobActive={job.active} />
+          {model.data ? (
+            <>
+              <ModelCardPanel taxonKey={taxonKey} version={model.data.model_version} />
+              <ExportsCard taxonKey={taxonKey} version={model.data.model_version} />
+            </>
+          ) : (
+            <Card>
+              <CardContent className="py-8 text-center text-sm text-muted-foreground">
+                The plain-language model card and downloads appear after the first training run.
               </CardContent>
             </Card>
           )}
@@ -420,41 +394,62 @@ function SpeciesWorkspace() {
         <TabsContent value="model" className="space-y-4">
           {model.data ? (
             <>
+              {model.data.projection.extrapolation && (
+                <ExtrapolationCard summary={model.data.projection.extrapolation} />
+              )}
               <div className="grid gap-4 xl:grid-cols-2">
                 <ThresholdsCard model={model.data} />
                 <MonitoringProductsCard model={model.data} />
               </div>
               <AlgorithmCard model={model.data} />
               <ResponseCurvesCard model={model.data} descriptions={bioclim.data?.descriptions} />
-              <PredictorComparisonCard sp={sp} model={model.data} jobActive={job.active} />
-              <BiasStudiesCard taxonKey={taxonKey} />
-              <ExportsCard taxonKey={taxonKey} version={model.data.model_version} />
             </>
           ) : (
             <Card>
               <CardContent className="py-8 text-center text-sm text-muted-foreground">
-                Thresholds, response curves and downloads appear after the first training run.
+                Extrapolation diagnostics, thresholds and response curves appear after the first
+                training run.
               </CardContent>
             </Card>
           )}
         </TabsContent>
 
-        <TabsContent value="monitoring" className="grid gap-4 xl:grid-cols-[1.4fr_1fr]">
+        <TabsContent value="sensitivity" className="space-y-4">
+          {model.data ? (
+            <>
+              <PredictorComparisonCard sp={sp} model={model.data} jobActive={job.active} />
+              <CrossCheckCard
+                taxonKey={taxonKey}
+                model={model.data}
+                bioclim={bioclim.data}
+                jobActive={job.active}
+              />
+              <BiasStudiesCard taxonKey={taxonKey} />
+            </>
+          ) : (
+            <Card>
+              <CardContent className="py-8 text-center text-sm text-muted-foreground">
+                Predictor, climate-source and sampling-bias comparisons need a trained model.
+              </CardContent>
+            </Card>
+          )}
+        </TabsContent>
+
+        <TabsContent value="monitoring">
           <AlertsCard taxonKey={taxonKey} />
-          <div className="space-y-4">
-            <StudyRegionCard
-              key={JSON.stringify(sp.study_region)}
-              sp={sp}
-              bioclim={bioclim.data}
-              climate={climateVersions.data?.find(
-                (v) => v.version === sp.effective_climate_version,
-              )}
-            />
-            <ClimatePredictorsCard
-              key={`${sp.climate_version}-${JSON.stringify(sp.predictor_config)}`}
-              sp={sp}
-            />
-          </div>
+        </TabsContent>
+
+        <TabsContent value="climate" className="grid items-start gap-4 xl:grid-cols-2">
+          <ClimatePredictorsCard
+            key={`${sp.climate_version}-${JSON.stringify(sp.predictor_config)}`}
+            sp={sp}
+          />
+          <StudyRegionCard
+            key={JSON.stringify(sp.study_region)}
+            sp={sp}
+            bioclim={bioclim.data}
+            climate={climateVersions.data?.find((v) => v.version === sp.effective_climate_version)}
+          />
         </TabsContent>
 
         <TabsContent value="native-range">
@@ -500,7 +495,7 @@ function SpeciesWorkspace() {
           )}
         </TabsContent>
 
-        <TabsContent value="lineage" className="space-y-4">
+        <TabsContent value="lineage">
           <Card>
             <CardHeader>
               <CardTitle>Model lineage</CardTitle>
@@ -513,14 +508,6 @@ function SpeciesWorkspace() {
               <ModelLineageTable versions={versions.data} />
             </CardContent>
           </Card>
-          {model.data && (
-            <CrossCheckCard
-              taxonKey={taxonKey}
-              model={model.data}
-              bioclim={bioclim.data}
-              jobActive={job.active}
-            />
-          )}
         </TabsContent>
 
         <TabsContent value="occurrences">

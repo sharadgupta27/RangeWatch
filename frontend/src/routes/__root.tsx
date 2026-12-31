@@ -55,7 +55,7 @@ function RootLayout() {
           </div>
         )}
         <header className="sticky top-0 z-40 border-b bg-background/80 backdrop-blur-xl">
-          <div className="mx-auto flex h-14 max-w-[1600px] items-center gap-4 px-4 lg:px-6">
+          <div className="mx-auto flex min-h-14 max-w-[1600px] flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2 lg:px-6">
             <Link to="/" className="flex items-center gap-2.5">
               <Logo />
               <span className="hidden leading-tight sm:block">
@@ -65,7 +65,7 @@ function RootLayout() {
                 </span>
               </span>
             </Link>
-            <nav className="hidden items-center gap-1 text-sm md:flex">
+            <nav className="flex items-center gap-1 text-sm">
               <Link
                 to="/"
                 activeOptions={{ exact: true }}
@@ -83,9 +83,9 @@ function RootLayout() {
             {onRegistry ? (
               <div className="flex-1" />
             ) : (
-              <SpeciesSearch className="mx-auto w-full max-w-xl" />
+              <SpeciesSearch className="order-last w-full md:order-none md:mx-auto md:w-auto md:max-w-xl md:flex-1" />
             )}
-            <div className="flex items-center gap-2">
+            <div className="ml-auto flex items-center gap-2">
               {bioclim.data && (
                 <Badge variant="outline" className="hidden font-mono md:inline-flex">
                   {bioclim.data.version} · {bioclim.data.resolution}

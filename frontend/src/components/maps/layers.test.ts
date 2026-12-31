@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { LayerSet, RasterLayer, VectorLayer } from '@/api/types'
 
-import { diagnosticLayers, resolveProjection } from './DualMapView'
+import { diagnosticLayers, resolveProjection } from './projection'
 import {
   COLORS,
   effortLayer,

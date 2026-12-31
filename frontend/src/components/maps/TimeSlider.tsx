@@ -37,7 +37,7 @@ export function TimeSlider({ minYear, maxYear }: { minYear: number; maxYear: num
   }
 
   return (
-    <div className="flex items-center gap-3 rounded-lg border bg-card/85 px-3 py-2 shadow-sm backdrop-blur">
+    <div className="flex items-center gap-3">
       <Button
         size="icon"
         variant="ghost"
@@ -49,7 +49,7 @@ export function TimeSlider({ minYear, maxYear }: { minYear: number; maxYear: num
       </Button>
       <span className="w-10 text-xs tabular-nums text-muted-foreground">{minYear}</span>
       <Slider
-        className="w-56"
+        className="min-w-0 flex-1"
         min={minYear}
         max={maxYear}
         step={1}
@@ -58,7 +58,7 @@ export function TimeSlider({ minYear, maxYear }: { minYear: number; maxYear: num
         // Only refetch tiles once the user lets go.
         onValueCommit={([v]) => v !== undefined && mapActions.setMaxYear(v >= maxYear ? null : v)}
       />
-      <span className="w-20 text-right font-mono text-xs font-medium tabular-nums">
+      <span className="w-14 text-right font-mono text-xs font-medium tabular-nums">
         ≤ {draft}
       </span>
     </div>

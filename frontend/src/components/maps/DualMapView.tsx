@@ -3,23 +3,11 @@ import { useSelector } from '@tanstack/react-store'
 import { AlertTriangle, Info, Layers, Map as MapIcon } from 'lucide-react'
 import { useMemo } from 'react'
 
-import type { LayerSet, NativeRangeOut, RasterLayer, Timeline } from '@/api/types'
+import type { LayerSet, NativeRangeOut, Timeline } from '@/api/types'
 import { Badge } from '@/components/ui/badge'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { resolutionLabel } from '@/lib/utils'
-import {
-  DIAGNOSTIC_LAYER_IDS,
-  isBamLayer,
-  isDiagnosticLayer,
-  mapActions,
-  mapStore,
-  type DiagnosticLayerId,
-  type OverlaySource,
-  type ProjectionLayerId,
-} from '@/store/mapStore'
+import { isBamLayer, mapActions, mapStore } from '@/store/mapStore'
 
 import { DeckMap } from './DeckMap'
 import {
@@ -32,6 +20,8 @@ import {
   referenceLayer,
 } from './layers'
 import { OccurrenceLegend, RasterLegend } from './Legend'
+import { projectionView, resolveProjection } from './projection'
+import { ProjectionControls } from './ProjectionControls'
 import { TimeSlider } from './TimeSlider'
 
 interface Props {
@@ -57,92 +47,6 @@ ${p.n_present ?? 0} present · ${p.n_absent ?? 0} absent`
     return `${p.source} #${p.record_id}\n${p.range_label}${p.year ? ` · ${p.year}` : ''}`
   }
   return `${p.n} records\n${p.n_native ?? 0} native · ${p.n_introduced ?? 0} introduced`
-}
-
-/** MESS plus the advanced diagnostics, in the order offered by the map's diagnostic picker. */
-export function diagnosticLayers(layers: LayerSet): RasterLayer[] {
-  const all = [...(layers.mess ? [layers.mess] : []), ...(layers.diagnostics ?? [])]
-  return DIAGNOSTIC_LAYER_IDS.flatMap((id) => all.filter((l) => l.id === id))
-}
-
-/** Further map products (binary maps, limiting factor, agreement, change, survey priority),
- * plus each scenario's present → scenario change map, each GCM ensemble's agreement and
- * between-GCM spread (SD) maps, and the per-period variance-partition maps. */
-export function productLayers(layers: LayerSet): RasterLayer[] {
-  return [
-    ...(layers.products ?? []),
-    ...(layers.scenarios ?? []).flatMap((s) => [
-      ...(s.change ? [s.change] : []),
-      ...(s.gcm_ensemble?.agreement ? [s.gcm_ensemble.agreement] : []),
-      ...(s.gcm_ensemble?.sd ? [s.gcm_ensemble.sd] : []),
-    ]),
-    ...(layers.variance_partition ?? []).flatMap((v) => v.layers ?? []),
-  ]
-}
-
-const SCENARIO_PRODUCT_PREFIXES = ['change:', 'gcm-agreement:', 'gcm-sd:'] as const
-
-/** The scenario a scenario-derived product (change:<name>, gcm-agreement:<name>,
- * gcm-sd:<name>) belongs to. */
-function productScenario(layers: LayerSet, pid: string) {
-  const prefix = SCENARIO_PRODUCT_PREFIXES.find((p) => pid.startsWith(p))
-  if (prefix === undefined) return undefined
-  const name = pid.slice(prefix.length)
-  return layers.scenarios?.find((s) => s.id === `scenario:${name}`) ?? null
-}
-
-/**
- * The raster shown for a projection choice, plus the extrapolation overlay that belongs to it:
- * scenarios carry their own MESS mask and consensus (future climates extrapolate more than the
- * present). The consensus overlay is used when chosen and available, else the MESS mask.
- */
-export function resolveProjection(
-  layers: LayerSet,
-  id: ProjectionLayerId,
-  overlaySource: OverlaySource = 'mess',
-): { base: RasterLayer | null; extrapolation: RasterLayer | null } {
-  const consensus = overlaySource === 'consensus'
-  if (id.startsWith('product:')) {
-    const pid = id.slice('product:'.length)
-    const sc = productScenario(layers, pid)
-    if (sc !== undefined) {
-      // A scenario's products carry that scenario's own extrapolation mask (for a GCM
-      // ensemble: MESS < 0 under any GCM).
-      const base = pid.startsWith('change:')
-        ? sc?.change
-        : pid.startsWith('gcm-sd:')
-          ? sc?.gcm_ensemble?.sd
-          : sc?.gcm_ensemble?.agreement
-      return { base: base ?? null, extrapolation: (consensus && sc?.consensus) || sc?.extrapolation || null }
-    }
-    if (pid.startsWith('varpart:')) {
-      // Variance-partition maps carry the mask of MESS < 0 under any projection of the period.
-      const vp = layers.variance_partition?.find((v) => (v.layers ?? []).some((l) => l.id === pid))
-      return {
-        base: vp?.layers?.find((l) => l.id === pid) ?? null,
-        extrapolation: vp?.extrapolation ?? null,
-      }
-    }
-    const current = (consensus && layers.consensus_overlay) || layers.extrapolation || null
-    return { base: productLayers(layers).find((l) => l.id === pid) ?? null, extrapolation: current }
-  }
-  if (id.startsWith('scenario:')) {
-    const sc = layers.scenarios?.find((s) => s.id === id)
-    return {
-      base: sc?.suitability ?? null,
-      extrapolation: (consensus && sc?.consensus) || sc?.extrapolation || null,
-    }
-  }
-  if (isDiagnosticLayer(id)) {
-    return { base: diagnosticLayers(layers).find((l) => l.id === id) ?? null, extrapolation: null }
-  }
-  const current = (consensus && layers.consensus_overlay) || layers.extrapolation || null
-  if (id === 'zones') return { base: layers.zones ?? null, extrapolation: current }
-  // BAM: accessibility (M) is climate-independent (no overlay); establishment (A × M) inherits
-  // the current-climate extrapolation overlay of suitability.
-  if (id === 'accessibility') return { base: layers.accessibility ?? null, extrapolation: null }
-  if (id === 'establishment') return { base: layers.establishment ?? null, extrapolation: current }
-  return { base: layers.suitability ?? null, extrapolation: current }
 }
 
 export function DualMapView({ layers, nativeRange, timeline }: Props) {
@@ -183,14 +87,8 @@ export function DualMapView({ layers, nativeRange, timeline }: Props) {
   )
 
   const { base, extrapolation } = resolveProjection(layers, projection, overlaySource)
+  const view = projectionView(projection)
   const isScenario = projection.startsWith('scenario:')
-  const isProduct = projection.startsWith('product:')
-  const products = productLayers(layers)
-  const isDiagnostic = isDiagnosticLayer(projection)
-  const diagnostics = diagnosticLayers(layers)
-  const hasConsensusOverlay = isScenario
-    ? !!layers.scenarios?.find((s) => s.id === projection)?.consensus
-    : !!layers.consensus_overlay
   // The high-resolution region refines current-climate suitability only.
   const hires = projection === 'suitability' ? layers.hires : null
   const rightLayers = useMemo(
@@ -206,26 +104,20 @@ export function DualMapView({ layers, nativeRange, timeline }: Props) {
 
   const hasModel = !!layers.suitability
   const caveats = layers.caveats
-  // "Extrapolation" opens the consensus when the advanced diagnostics exist, else MESS.
-  const defaultDiagnostic: DiagnosticLayerId =
-    diagnostics.find((l) => l.id === 'consensus') ? 'consensus' : 'mess'
 
   return (
-    <div className="grid h-[560px] grid-cols-1 gap-3 lg:grid-cols-2">
+    // Controls sit above the maps, not on them. The two panels share their rows (subgrid), so
+    // both maps start and end at the same height however far the controls wrap.
+    <div className="grid grid-cols-1 gap-3 lg:h-[640px] lg:grid-cols-2 lg:grid-rows-[auto_minmax(0,1fr)]">
       {/* ---------------- Left: observed occurrences ---------------- */}
-      <div className="relative overflow-hidden rounded-xl border">
-        <DeckMap
-          layers={leftLayers}
-          viewState={viewState}
-          onViewStateChange={mapActions.setViewState}
-          getTooltip={occurrenceTooltip}
-        >
-          <div className="absolute top-3 right-3 left-3 flex flex-wrap items-center gap-2">
-            <Badge variant="secondary" className="bg-card/85 backdrop-blur">
-              <MapIcon /> Observed occurrences
-            </Badge>
+      <section aria-label="Observed occurrences" className="grid min-w-0 grid-rows-[auto_420px] overflow-hidden rounded-xl border bg-card lg:row-span-2 lg:grid-rows-subgrid lg:gap-y-0">
+        <div className="space-y-2 border-b px-3 py-2">
+          <div className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-2">
+            <h2 className="mr-auto flex items-center gap-1.5 text-xs font-semibold">
+              <MapIcon className="size-3.5" /> Observed occurrences
+            </h2>
             {nativeRange && (
-              <label className="flex items-center gap-2 rounded-full border bg-card/85 px-2.5 py-0.5 text-xs backdrop-blur">
+              <label className="flex items-center gap-2 text-xs whitespace-nowrap">
                 <Switch
                   checked={showNative}
                   onCheckedChange={mapActions.setShowNativeRange}
@@ -240,13 +132,13 @@ export function DualMapView({ layers, nativeRange, timeline }: Props) {
             {layers.effort && (
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <label className="flex items-center gap-2 rounded-full border bg-card/85 px-2.5 py-0.5 text-xs backdrop-blur">
+                  <label className="flex items-center gap-2 text-xs whitespace-nowrap">
                     <Switch
                       checked={showEffort}
                       onCheckedChange={mapActions.setShowEffort}
                       aria-label="Show sampling effort"
                     />
-                    Effort
+                    Sampling effort
                   </label>
                 </TooltipTrigger>
                 <TooltipContent>{layers.effort.description}</TooltipContent>
@@ -255,13 +147,13 @@ export function DualMapView({ layers, nativeRange, timeline }: Props) {
             {layers.reference && (
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <label className="flex items-center gap-2 rounded-full border bg-card/85 px-2.5 py-0.5 text-xs backdrop-blur">
+                  <label className="flex items-center gap-2 text-xs whitespace-nowrap">
                     <Switch
                       checked={showReference}
                       onCheckedChange={mapActions.setShowReference}
                       aria-label="Show independent records"
                     />
-                    Independent
+                    Independent records
                   </label>
                 </TooltipTrigger>
                 <TooltipContent>
@@ -271,20 +163,37 @@ export function DualMapView({ layers, nativeRange, timeline }: Props) {
               </Tooltip>
             )}
           </div>
+          {timeline?.min_year != null && timeline.max_year != null && (
+            <TimeSlider minYear={timeline.min_year} maxYear={timeline.max_year} />
+          )}
+        </div>
+        <div className="relative">
+        <DeckMap
+          layers={leftLayers}
+          viewState={viewState}
+          onViewStateChange={mapActions.setViewState}
+          getTooltip={occurrenceTooltip}
+        >
           <div className="absolute bottom-3 left-3 flex flex-col gap-2">
             {layers.effort && showEffort && <RasterLegend layer={layers.effort} />}
             <OccurrenceLegend showReference={!!layers.reference && showReference} />
           </div>
-          {timeline?.min_year != null && timeline.max_year != null && (
-            <div className="absolute top-12 left-3">
-              <TimeSlider minYear={timeline.min_year} maxYear={timeline.max_year} />
-            </div>
-          )}
         </DeckMap>
-      </div>
+        </div>
+      </section>
 
       {/* ---------------- Right: projection ---------------- */}
-      <div className="relative overflow-hidden rounded-xl border">
+      <section aria-label="Model projection" className="grid min-w-0 grid-rows-[auto_420px] overflow-hidden rounded-xl border bg-card lg:row-span-2 lg:grid-rows-subgrid lg:gap-y-0">
+        <div className="border-b px-3 py-2">
+          {hasModel ? (
+            <ProjectionControls layers={layers} />
+          ) : (
+            <h2 className="flex min-h-8 items-center gap-1.5 text-xs font-semibold">
+              <Layers className="size-3.5" /> Model projection
+            </h2>
+          )}
+        </div>
+        <div className="relative">
         <DeckMap
           layers={rightLayers}
           viewState={viewState}
@@ -293,146 +202,11 @@ export function DualMapView({ layers, nativeRange, timeline }: Props) {
         >
           {hasModel ? (
             <>
-              <div className="absolute top-3 left-3 flex flex-wrap items-center gap-2 pr-14">
-                <ToggleGroup
-                  type="single"
-                  value={isScenario || isProduct ? '' : isDiagnostic ? 'extrapolation' : projection}
-                  onValueChange={(v) => {
-                    if (!v || (v === 'extrapolation' && isDiagnostic)) return
-                    mapActions.setProjection(
-                      v === 'extrapolation' ? defaultDiagnostic : (v as ProjectionLayerId),
-                    )
-                  }}
-                  aria-label="Projection layer"
-                >
-                  <ToggleGroupItem value="suitability" title={layers.suitability?.description}>
-                    <Layers /> Climatic suitability (A)
-                  </ToggleGroupItem>
-                  <ToggleGroupItem value="zones">Range zones</ToggleGroupItem>
-                  {layers.accessibility && (
-                    <ToggleGroupItem value="accessibility" title={layers.accessibility.description}>
-                      Accessibility (M)
-                    </ToggleGroupItem>
-                  )}
-                  {layers.establishment && (
-                    <ToggleGroupItem value="establishment" title={layers.establishment.description}>
-                      Establishment likelihood
-                    </ToggleGroupItem>
-                  )}
-                  <ToggleGroupItem value="extrapolation">
-                    {diagnostics.length > 1 ? 'Extrapolation' : 'MESS'}
-                  </ToggleGroupItem>
-                </ToggleGroup>
-                {isDiagnostic && diagnostics.length > 1 && (
-                  <Select
-                    value={projection}
-                    onValueChange={(v) => mapActions.setProjection(v as DiagnosticLayerId)}
-                  >
-                    <SelectTrigger className="w-48" aria-label="Extrapolation diagnostic">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {diagnostics.map((l) => (
-                        <SelectItem key={l.id} value={l.id}>
-                          {l.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                )}
-                {products.length > 0 && (
-                  <Select
-                    value={isProduct ? projection : 'none'}
-                    onValueChange={(v) =>
-                      mapActions.setProjection(v === 'none' ? 'suitability' : (v as ProjectionLayerId))
-                    }
-                  >
-                    <SelectTrigger className="w-48" aria-label="Map product">
-                      <SelectValue placeholder="More maps" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="none">More maps…</SelectItem>
-                      {products.map((l) => (
-                        <SelectItem key={l.id} value={`product:${l.id}`}>
-                          {l.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                )}
-                {layers.scenarios && layers.scenarios.length > 0 && (
-                  <Select
-                    value={projection.startsWith('scenario:') ? projection : 'current'}
-                    onValueChange={(v) =>
-                      mapActions.setProjection(v === 'current' ? 'suitability' : (v as ProjectionLayerId))
-                    }
-                  >
-                    <SelectTrigger className="w-48" aria-label="Climate scenario">
-                      <SelectValue placeholder="Climate scenario" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="current">Current climate</SelectItem>
-                      {layers.scenarios.map((s) => (
-                        <SelectItem key={s.id} value={s.id}>
-                          {s.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                )}
-                {!isDiagnostic && projection !== 'accessibility' && (
-                  <div className="flex items-center gap-1.5 rounded-lg border bg-card/85 px-2.5 py-1 text-xs shadow-sm backdrop-blur">
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <label className="flex items-center gap-2">
-                          <Switch
-                            checked={messOverlay}
-                            onCheckedChange={mapActions.setMessOverlay}
-                            aria-label="Extrapolation overlay"
-                          />
-                          {hasConsensusOverlay ? 'Overlay' : 'MESS overlay'}
-                        </label>
-                      </TooltipTrigger>
-                      <TooltipContent>{(extrapolation ?? layers.extrapolation)?.description}</TooltipContent>
-                    </Tooltip>
-                    {hasConsensusOverlay && (
-                      <Select
-                        value={overlaySource}
-                        onValueChange={(v) => mapActions.setOverlaySource(v as OverlaySource)}
-                        disabled={!messOverlay}
-                      >
-                        <SelectTrigger className="h-6 w-28" aria-label="Overlay source">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="mess">MESS &lt; 0</SelectItem>
-                          <SelectItem value="consensus">Consensus</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    )}
-                  </div>
-                )}
-                {hires && (
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <label className="flex items-center gap-2 rounded-lg border bg-card/85 px-2.5 py-1 text-xs shadow-sm backdrop-blur">
-                        <Switch
-                          checked={hiresOverlay}
-                          onCheckedChange={mapActions.setHiresOverlay}
-                          aria-label="High-resolution detail"
-                        />
-                        {resolutionLabel(hires.resolution)} detail
-                      </label>
-                    </TooltipTrigger>
-                    <TooltipContent>{hires.suitability.description}</TooltipContent>
-                  </Tooltip>
-                )}
-              </div>
               <div className="absolute bottom-3 left-3 flex flex-col gap-2">
                 {base && (
                   <RasterLegend
                     layer={base}
-                    showDescription={(isDiagnostic && base.id !== 'mess') || isProduct || isBamLayer(projection)}
+                    showDescription={base.id !== 'mess' && !['suitability', 'zones'].includes(view) && !isScenario}
                   />
                 )}
                 {messOverlay && extrapolation && <RasterLegend layer={extrapolation} />}
@@ -486,7 +260,8 @@ export function DualMapView({ layers, nativeRange, timeline }: Props) {
             </div>
           )}
         </DeckMap>
-      </div>
+        </div>
+      </section>
     </div>
   )
 }

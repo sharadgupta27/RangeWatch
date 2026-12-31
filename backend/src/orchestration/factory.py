@@ -79,6 +79,7 @@ def build_pipeline(
             bias_condition=s.bias_condition,
             threshold_rule=s.threshold_rule,
             threshold_value=s.threshold_value,
+            cv_blocks=s.cv_blocks,
             algorithm=s.algorithm,
             ensemble_members=tuple(s.ensemble_members),
             pseudo_absence_strategy=s.pseudo_absence_strategy,

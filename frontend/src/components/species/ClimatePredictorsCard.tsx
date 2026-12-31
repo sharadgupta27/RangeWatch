@@ -80,7 +80,7 @@ export function ClimatePredictorsCard({ sp }: Readonly<{ sp: SpeciesDetail }>) {
           Trained on <span className="font-mono">{sp.effective_climate_version}</span>
           {sp.climate_version ? ' (chosen for this species)' : ' (deployment default)'}. Which
           climate variables limit a species differs between species. Choose them here, or let the
-          predictor-set comparison (Model tab) rank candidate sets on this species&apos; data.
+          predictor-set comparison (Model → Sensitivity studies) rank candidate sets on this species&apos; data.
           Changing either flags a retrain.
         </CardDescription>
       </CardHeader>

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { LayerSet, RasterLayer } from '@/api/types'
 import { isBamLayer } from '@/store/mapStore'
 
-import { resolveProjection } from './DualMapView'
+import { resolveProjection } from './projection'
 import { accessibilityLayer, bamLayers, establishmentLayer } from './layers'
 
 const raster = (id: string): RasterLayer => ({

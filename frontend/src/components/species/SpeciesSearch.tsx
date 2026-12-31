@@ -75,7 +75,7 @@ export function SpeciesSearch({ className, autoFocus }: { className?: string; au
   const results = search.data ?? []
 
   return (
-    <Command shouldFilter={false} className={cn('overflow-visible bg-transparent', className)}>
+    <Command shouldFilter={false} className={cn('h-auto overflow-visible bg-transparent', className)}>
       <Popover open={open && debounced.trim().length >= 2} onOpenChange={setOpen}>
         <PopoverAnchor asChild>
           <div
