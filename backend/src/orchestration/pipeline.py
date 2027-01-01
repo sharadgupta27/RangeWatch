@@ -237,7 +237,12 @@ class GbifLike(Protocol):
     download_enabled: bool
 
     def get_taxon(self, taxon_key: int) -> Any: ...
-    def download_occurrences(self, taxon_key: int, workdir: Path) -> Any: ...
+    def download_occurrences(
+        self,
+        taxon_key: int,
+        workdir: Path,
+        on_wait: Callable[[str, str, float], None] | None = None,
+    ) -> Any: ...
     def search_occurrences(
         self,
         taxon_key: int,
@@ -480,7 +485,9 @@ class SpeciesPipeline:
         download_key = doi = None
         if self.gbif.download_enabled:
             self.progress("raw_occurrences", 0.05, "Requesting DOI-backed GBIF download")
-            res = self.gbif.download_occurrences(taxon_key, self._download_dir(taxon_key))
+            res = self.gbif.download_occurrences(
+                taxon_key, self._download_dir(taxon_key), on_wait=self._gbif_download_wait
+            )
             records, download_key, doi = res.records, res.download_key, res.doi
         else:
             log.warning("GBIF credentials missing — using paged search (no download DOI)")
@@ -531,6 +538,15 @@ class SpeciesPipeline:
         fresh = [o for o in obs if o.record_id not in already_in_gbif]
         return self.repo.append_occurrences(fresh)
 
+    def _gbif_download_wait(self, download_key: str, status: str, waited_s: float) -> None:
+        """Per-poll report while GBIF prepares a download (also lets a discard take effect)."""
+        self.progress(
+            "raw_occurrences",
+            0.05,
+            f"GBIF is preparing download {download_key} "
+            f"({status.lower() or 'pending'}, {int(waited_s // 60)} min so far)",
+        )
+
     def _gbif_progress(self, fetched: int, total: int) -> None:
         """Per-page GBIF progress (also the heartbeat the stale-job reaper relies on)."""
         self.progress(
@@ -553,12 +569,17 @@ class SpeciesPipeline:
         self._last_fetch_started = utcnow()
         self._last_download = None
         self._inat_fetch_ok = True
+        # No watermark: the first ingest never completed (failed, discarded or worker lost), so
+        # this is still a first-time fetch and needs the complete, citable download.
+        full = full or species.last_gbif_fetch_ts is None
         if full and self.gbif.download_enabled:
             # Periodic full refresh: the DOI-backed download is complete (no search cap) and
             # citable, so it replaces the species' current download key/DOI.
             self.progress("raw_occurrences", 0.05, "Requesting DOI-backed GBIF download")
             res = self.gbif.download_occurrences(
-                species.taxon_key, self._download_dir(species.taxon_key)
+                species.taxon_key,
+                self._download_dir(species.taxon_key),
+                on_wait=self._gbif_download_wait,
             )
             delta = list(res.records)
             self._last_download = (res.download_key, res.doi)

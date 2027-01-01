@@ -60,7 +60,7 @@ export function DeleteSpeciesButton({
           {!compact && 'Delete species'}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-80 space-y-3 text-xs">
+      <PopoverContent align="end" className="w-80 space-y-3 p-4 text-xs">
         <p className="font-medium text-destructive">Delete {scientificName}?</p>
         <p className="text-muted-foreground">
           Removes its occurrence records, native range, all model versions with their maps and

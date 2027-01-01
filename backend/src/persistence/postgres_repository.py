@@ -741,6 +741,11 @@ class PostgresRepository:
             )
             return [self._row_to_job(r) for r in rows]
 
+    def list_running_jobs(self) -> list[Job]:
+        with self.engine.connect() as c:
+            rows = c.execute(text("SELECT * FROM jobs WHERE status = 'running'"))
+            return [self._row_to_job(r) for r in rows]
+
     def fail_stale_jobs(self, older_than: timedelta) -> list[int | None]:
         with self.engine.begin() as c:
             res = c.execute(

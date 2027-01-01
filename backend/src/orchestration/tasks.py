@@ -7,11 +7,13 @@ import uuid
 from datetime import timedelta
 from typing import Any
 
+from celery.signals import worker_ready
+
 from src.config import get_settings
 from src.domain import JobStatus, RunDiscarded, SpeciesStatus
 from src.orchestration.celery_app import celery_app
 from src.orchestration.factory import get_repository
-from src.persistence.repository import STALE_JOB_MESSAGE
+from src.persistence.repository import LOST_JOB_MESSAGE, STALE_JOB_MESSAGE
 
 log = logging.getLogger(__name__)
 
@@ -160,24 +162,53 @@ def refresh_all_species() -> list:
         return refresh_all_species_flow()
 
 
+def _fail_lost_jobs(repo: Any) -> list[int | None]:
+    """Fail running jobs that no worker holds; returns their taxon keys.
+
+    `_run_job` holds the job's lock for the whole run and the lock dies with its worker, so a
+    job marked running whose lock is free was lost, however recent its last progress report."""
+    lost: list[int | None] = []
+    for job in repo.list_running_jobs():
+        with repo.try_task_lock(f"job:{job.job_id}") as acquired:
+            if not acquired:
+                continue
+            # Re-read under the lock: the job may have ended since it was listed.
+            current = repo.get_job(job.job_id)
+            if current is None or current.status != JobStatus.RUNNING:
+                continue
+            repo.update_job(job.job_id, status=JobStatus.FAILED, message=LOST_JOB_MESSAGE)
+            lost.append(job.taxon_key)
+    return lost
+
+
+@worker_ready.connect
+def _reap_on_worker_start(**_: Any) -> None:
+    """A restarted worker reports the runs its predecessor lost without waiting for beat."""
+    reap_stale_jobs.delay()
+
+
 @celery_app.task(name="sdm.reap_stale_jobs")
 def reap_stale_jobs(max_silence_minutes: int | None = None) -> int:
     """Fail jobs whose worker died without reporting (keeps the UI from polling forever).
 
-    Pipelines report progress per asset step; the longest silent step is waiting on a GBIF
-    download, so the default window is that timeout plus an hour of slack.
+    Running jobs whose worker is gone are failed at once. The silence window covers the rest
+    (e.g. a queued job whose message was lost); its default is the GBIF download timeout plus
+    an hour of slack.
     """
     if max_silence_minutes is None:
         max_silence_minutes = get_settings().gbif_download_timeout_seconds // 60 + 60
     repo = get_repository()
-    reaped = repo.fail_stale_jobs(timedelta(minutes=max_silence_minutes))
+    lost = _fail_lost_jobs(repo)
+    stale = repo.fail_stale_jobs(timedelta(minutes=max_silence_minutes))
+    reaped = lost + stale
     for key in {k for k in reaped if k is not None}:
         # A lost job leaves the species mid-stage; surface that instead of "ingesting" forever.
+        message = LOST_JOB_MESSAGE if key in lost else STALE_JOB_MESSAGE
         sp = repo.get_species(key)
         if sp is not None and sp.status in (SpeciesStatus.INGESTING, SpeciesStatus.TRAINING):
-            repo.update_species(key, status=SpeciesStatus.FAILED, last_error=STALE_JOB_MESSAGE)
+            repo.update_species(key, status=SpeciesStatus.FAILED, last_error=message)
     if reaped:
-        log.warning("Marked %d stale job(s) as failed", len(reaped))
+        log.warning("Marked %d lost or stale job(s) as failed", len(reaped))
     return len(reaped)
 
 

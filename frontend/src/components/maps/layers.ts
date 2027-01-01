@@ -21,6 +21,8 @@ export const COLORS = {
   unknown: [148, 163, 184, 210] as RGBA,
   nativeRangeFill: [42, 157, 143, 28] as RGBA,
   nativeRangeLine: [94, 234, 212, 255] as RGBA,
+  nativeRangeSelectedFill: [251, 191, 36, 80] as RGBA,
+  nativeRangeSelectedLine: [251, 191, 36, 255] as RGBA,
   referencePresent: [168, 85, 247, 235] as RGBA,
   referenceAbsent: [248, 250, 252, 235] as RGBA,
 }

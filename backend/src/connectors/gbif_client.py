@@ -51,6 +51,8 @@ RATE_LIMIT_MAX_WAIT_S = 120.0
 MIN_CALL_INTERVAL_S = 0.2
 
 ProgressCallback = Callable[[int, int], None]
+# (download key, GBIF status, seconds waited), called after every poll that is not final.
+DownloadWaitCallback = Callable[[str, str, float], None]
 
 GBIF_MAP_DENSITY = "https://api.gbif.org/v2/map/occurrence/density/{z}/{x}/{y}.mvt"
 GRSCICOLL_INSTITUTIONS = "https://api.gbif.org/v1/grscicoll/institution"
@@ -477,8 +479,11 @@ class GbifClient:
         )
 
     # --------------------------------------------------------- full download
-    def download_occurrences(self, taxon_key: int, workdir: Path) -> DownloadResult:
-        """DOI-backed GBIF download (first-time species). Blocks until ready; run in a worker."""
+    def download_occurrences(
+        self, taxon_key: int, workdir: Path, on_wait: DownloadWaitCallback | None = None
+    ) -> DownloadResult:
+        """DOI-backed GBIF download (first-time species). Blocks until ready; run in a worker.
+        `on_wait` runs on every poll while GBIF is still preparing the file."""
         if not self.download_enabled:
             raise RuntimeError("GBIF download API requires SDM_GBIF_USER/PWD/EMAIL")
         queries = [
@@ -493,7 +498,8 @@ class GbifClient:
         download_key = resp[0] if isinstance(resp, (tuple, list)) else str(resp)
         log.info("GBIF download %s requested for taxon %s", download_key, taxon_key)
 
-        deadline = time.monotonic() + self.timeout_seconds
+        started = time.monotonic()
+        deadline = started + self.timeout_seconds
         meta: dict[str, Any] = {}
         while time.monotonic() < deadline:
             meta = self._call(self._occ.download_meta, download_key)
@@ -502,6 +508,8 @@ class GbifClient:
                 break
             if status in {"FAILED", "KILLED", "CANCELLED"}:
                 raise RuntimeError(f"GBIF download {download_key} ended with status {status}")
+            if on_wait is not None:
+                on_wait(download_key, status, time.monotonic() - started)
             self._sleep(self.poll_seconds)
         else:
             raise TimeoutError(f"GBIF download {download_key} did not finish in time")

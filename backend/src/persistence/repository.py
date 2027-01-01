@@ -77,6 +77,7 @@ REFERENCE_COLUMNS: tuple[str, ...] = (
 
 
 STALE_JOB_MESSAGE = "Marked failed: no progress heartbeat (worker lost or task crashed)"
+LOST_JOB_MESSAGE = "Interrupted: the worker stopped or restarted during this run. Run it again."
 
 
 class NotFoundError(KeyError):
@@ -160,6 +161,7 @@ class Repository(Protocol):
     def update_job(self, job_id: uuid.UUID, **fields: Any) -> Job: ...
     def get_job(self, job_id: uuid.UUID) -> Job | None: ...
     def list_jobs(self, taxon_key: int | None = None, limit: int = 20) -> list[Job]: ...
+    def list_running_jobs(self) -> list[Job]: ...
     def fail_stale_jobs(self, older_than: timedelta) -> list[int | None]: ...
 
     # per-species mutual exclusion (one pipeline / projection run at a time)
@@ -582,6 +584,10 @@ class InMemoryRepository:
             jobs = [j for j in self._jobs.values() if taxon_key is None or j.taxon_key == taxon_key]
             jobs.sort(key=lambda j: j.created_ts, reverse=True)
             return [copy.deepcopy(j) for j in jobs[:limit]]
+
+    def list_running_jobs(self) -> list[Job]:
+        with self._lock:
+            return [copy.deepcopy(j) for j in self._jobs.values() if j.status == JobStatus.RUNNING]
 
     def fail_stale_jobs(self, older_than: timedelta) -> list[int | None]:
         """Fail active jobs silent for longer than `older_than`; returns their taxon keys."""

@@ -11,7 +11,7 @@ from dataclasses import replace
 
 import pytest
 
-from src.domain import SpeciesStatus
+from src.domain import SpeciesRecord, SpeciesStatus
 from src.modeling.severity_index import SeverityConfig
 from src.orchestration.pipeline import Decision, SpeciesPipeline
 from src.orchestration.registry_ops import recompute_severity, update_native_range
@@ -467,12 +467,25 @@ class DownloadingGbif(FakeGbif):
         super().__init__(initial=initial, download_enabled=True)
         self.downloads = 0
 
-    def download_occurrences(self, taxon_key, workdir):
+    def download_occurrences(self, taxon_key, workdir, on_wait=None):
         from src.connectors.gbif_client import DownloadResult
 
         self.downloads += 1
         n = self.downloads
         return DownloadResult(f"000{n}-dl", f"10.15468/dl.test{n}", list(self.initial))
+
+
+def test_rerun_after_an_interrupted_first_ingest_uses_a_doi_backed_download(settings):
+    gbif = DownloadingGbif(initial=initial_records()[:200])
+    p = make_pipeline(settings, gbif)
+    # The worker died mid-download: registered, but nothing stored and no watermark.
+    p.repo.create_species(
+        SpeciesRecord(taxon_key=TAXON_KEY, scientific_name="Testus", status=SpeciesStatus.INGESTING)
+    )
+    p.run(TAXON_KEY)
+    sp = p.repo.get_species(TAXON_KEY)
+    assert gbif.downloads == 1 and sp.last_gbif_download_doi == "10.15468/dl.test1"
+    assert sp.n_occurrences_total == 200 and sp.last_gbif_fetch_ts is not None
 
 
 def test_full_resync_with_credentials_uses_a_doi_backed_download(settings):

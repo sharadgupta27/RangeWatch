@@ -78,7 +78,7 @@ cells lie outside the climate the model was trained on.
 ![MESS extrapolation surface for Vespa velutina](images/04-vespa-mess.webp)
 
 **Native-range review.** A draft polygon is proposed heuristically, but nothing is trained until a
-user edits and confirms it (vertex editing, move, multi-part areas).
+user edits and confirms it (select and delete polygons, vertex editing, move, multi-part areas).
 
 ![Native-range editor](images/05-native-range-editor.webp)
 
@@ -187,6 +187,10 @@ even though its triggering records are already stored. The frontend only follows
 state: a Server-Sent Events stream (`GET /api/jobs/events`) pushes the job list whenever a
 worker reports progress. If the stream drops, it falls back to polling. It never duplicates this
 decision logic.
+
+A run cannot survive a worker restart (including `docker compose up --build`). The reaper runs
+when a worker starts and every 15 minutes, and marks a running job whose worker is gone as failed,
+so it can be started again.
 
 ### Background (pseudo-absence) sampling
 

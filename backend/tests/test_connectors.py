@@ -165,7 +165,11 @@ def test_download_flow_polls_and_parses(tmp_path):
     )
     client = _client_with(occ)
     client._user, client._pwd, client._email = "u", "p", "e@x"
-    res = client.download_occurrences(7, tmp_path / "work")
+    waits = []
+    res = client.download_occurrences(
+        7, tmp_path / "work", on_wait=lambda key, status, _s: waits.append((key, status))
+    )
+    assert waits == [("0001-XYZ", "RUNNING")]  # reported while waiting, not once ready
     assert res.download_key == "0001-XYZ" and res.doi == "10.15468/dl.abc"
     assert [r.record_id for r in res.records] == [1, 3]
     assert [r.range_label for r in res.records] == ["native", "introduced"]

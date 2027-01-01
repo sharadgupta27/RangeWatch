@@ -68,6 +68,26 @@ def test_stale_jobs_are_reaped(repo):
     assert repo.get_species(7).status == SpeciesStatus.FAILED  # not stuck "ingesting"
 
 
+def test_job_of_a_dead_worker_is_reaped_without_waiting_for_the_silence_window(repo):
+    from src.domain import SpeciesRecord, SpeciesStatus
+
+    for key in (7, 8):
+        repo.create_species(
+            SpeciesRecord(taxon_key=key, scientific_name="X", status=SpeciesStatus.INGESTING)
+        )
+    lost = repo.create_job(Job(kind=JobKind.PIPELINE, taxon_key=7))
+    alive = repo.create_job(Job(kind=JobKind.PIPELINE, taxon_key=8))
+    for job in (lost, alive):
+        repo.update_job(job.job_id, status=JobStatus.RUNNING)
+    with repo.try_task_lock(f"job:{alive.job_id}"):  # held by its worker for the whole run
+        assert tasks.reap_stale_jobs.run() == 1
+    assert repo.get_job(lost.job_id).status == JobStatus.FAILED
+    assert "worker stopped" in repo.get_job(lost.job_id).message
+    assert repo.get_species(7).status == SpeciesStatus.FAILED
+    assert repo.get_job(alive.job_id).status == JobStatus.RUNNING
+    assert repo.get_species(8).status == SpeciesStatus.INGESTING
+
+
 def test_pipeline_factory_trains_with_the_configured_seed(monkeypatch):
     from src.config import get_settings
     from src.orchestration import factory

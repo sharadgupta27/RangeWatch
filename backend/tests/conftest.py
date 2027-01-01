@@ -275,7 +275,7 @@ class FakeGbif:
             raise self.absence_error
         return list(self.absences) if since is None else []
 
-    def download_occurrences(self, taxon_key: int, workdir: Path):  # pragma: no cover
+    def download_occurrences(self, taxon_key: int, workdir: Path, on_wait=None):  # pragma: no cover
         raise AssertionError("download API must not be used without credentials")
 
 
