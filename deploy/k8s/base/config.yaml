@@ -15,4 +15,9 @@ data:
   SDM_TITILER_PUBLIC_URL: /tiles/raster
   SDM_TILESERV_PUBLIC_URL: /tiles/vector
   SDM_CORS_ORIGINS: '[]'
+  SDM_AUTH_MODE: password
+  # The Ingress address (keep in sync with gateway.yaml). Terminate TLS there: with an https
+  # address the session cookie is Secure and sign-in does not work over plain http.
+  SDM_APP_PUBLIC_URL: https://sdm.example.org
+  SDM_API_PUBLIC_URL: https://sdm.example.org/api
   PREFECT_API_URL: http://prefect:4200/api

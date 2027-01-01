@@ -34,6 +34,8 @@ dependencies = [
     "weasyprint>=62",
     "matplotlib>=3.9",
     "requests>=2.32",
+    "argon2-cffi>=23.1",  # password hashing (argon2id)
+    "email-validator>=2.1",  # pydantic EmailStr
 ]
 
 [project.optional-dependencies]

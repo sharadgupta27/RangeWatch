@@ -5,9 +5,9 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 from src.domain import BAM_EXPLANATION, JobKind, JobStatus, SpeciesStatus
 
@@ -20,6 +20,7 @@ AlgorithmT = Literal["maxent", "ensemble", "integrated", "ppm"]
 AnnotationKindT = Literal["range_label", "exclude", "cultivated", "verified"]
 AlertKindT = Literal["outside_envelope", "outside_known_range"]
 RoleT = Literal["viewer", "analyst", "curator"]
+AuthModeT = Literal["none", "header", "password"]
 
 
 class ApiModel(BaseModel):
@@ -1753,11 +1754,61 @@ class AlertSubscriptionOut(ApiModel):
 class MeOut(ApiModel):
     user: str
     role: RoleT
-    auth_mode: Literal["none", "header"]
+    auth_mode: AuthModeT
     permissions: dict[str, bool] = Field(
         description="What this user may do: run (analyst), curate (confirm native ranges, "
         "annotate records)"
     )
+
+
+# -------------------------------------------------------------- accounts
+PasswordT = Annotated[str, Field(min_length=1, max_length=128)]
+AccountEmail = Annotated[EmailStr, Field(max_length=254)]
+OneTimeToken = Annotated[str, Field(min_length=1, max_length=200)]
+
+
+class AuthConfigOut(ApiModel):
+    auth_mode: AuthModeT
+    registration_enabled: bool
+    email_enabled: bool = Field(
+        description="Whether the server can send confirmation and password-reset e-mails"
+    )
+    password_min_length: int
+
+
+class RegisterIn(ApiModel):
+    email: AccountEmail
+    password: PasswordT
+
+
+class RegisterOut(ApiModel):
+    email_verification_required: bool = Field(
+        description="True: a confirmation link was e-mailed. False: the account can sign in now"
+    )
+
+
+class VerifyEmailIn(ApiModel):
+    token: OneTimeToken
+    password: PasswordT
+
+
+class LoginIn(ApiModel):
+    email: AccountEmail
+    password: PasswordT
+
+
+class ForgotPasswordIn(ApiModel):
+    email: AccountEmail
+
+
+class ResetPasswordIn(ApiModel):
+    token: OneTimeToken
+    password: PasswordT
+
+
+class PasswordChangeIn(ApiModel):
+    current_password: PasswordT
+    new_password: PasswordT
 
 
 # -------------------------------------------------------------- exports (U8)

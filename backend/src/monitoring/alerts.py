@@ -22,11 +22,9 @@ from __future__ import annotations
 
 import ipaddress
 import logging
-import smtplib
 import socket
 from collections.abc import Sequence
 from datetime import datetime
-from email.message import EmailMessage
 from email.utils import format_datetime
 from pathlib import Path
 from typing import Any
@@ -37,6 +35,7 @@ import httpx
 import numpy as np
 
 from src.config import Settings
+from src.connectors.mailer import send_email
 from src.domain import Alert, AlertSubscription
 from src.features.raster_sampler import sample_raster_file
 
@@ -122,20 +121,6 @@ def alert_payload(alert: Alert, species_name: str, settings: Settings) -> dict[s
     }
 
 
-def _send_email(to: str, subject: str, body: str, settings: Settings) -> None:
-    if not settings.smtp_host:
-        raise RuntimeError("e-mail delivery is not configured (SDM_SMTP_HOST)")
-    msg = EmailMessage()
-    msg["From"], msg["To"], msg["Subject"] = settings.smtp_from, to, subject
-    msg.set_content(body)
-    with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=WEBHOOK_TIMEOUT_S) as smtp:
-        if settings.smtp_starttls:
-            smtp.starttls()
-        if settings.smtp_user and settings.smtp_password:
-            smtp.login(settings.smtp_user, settings.smtp_password)
-        smtp.send_message(msg)
-
-
 def deliver(
     alert: Alert,
     subscriptions: Sequence[AlertSubscription],
@@ -165,7 +150,7 @@ def deliver(
                     if client is None:
                         http.close()
             else:
-                _send_email(
+                send_email(
                     sub.target,
                     f"RangeWatch alert: {species_name} ({alert.kind.replace('_', ' ')})",
                     f"{alert.summary}\n\n{payload['url']}",

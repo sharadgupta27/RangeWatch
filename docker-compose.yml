@@ -4,8 +4,8 @@
 # Defaults are for local development only — set real credentials in a git-ignored .env.
 #
 # The `frontend` Nginx is the single public entry point (http://localhost:8080): it serves the
-# SPA and proxies /api, /tiles/raster (titiler) and /tiles/vector (pg_tileserv), with optional
-# Basic auth (SDM_AUTH_USER / SDM_AUTH_PASSWORD). Every other port binds to 127.0.0.1 only.
+# SPA and proxies /api, /tiles/raster (titiler) and /tiles/vector (pg_tileserv). Users sign in
+# with an account (SDM_AUTH_MODE, docs/REFERENCE.md "Accounts, users and roles"). Every other port binds to 127.0.0.1 only.
 
 x-backend: &backend
   # One shared image for api / worker / beat so a single build updates all of them.
@@ -133,6 +133,7 @@ services:
     environment:
       SDM_AUTH_USER: ${SDM_AUTH_USER:-}
       SDM_AUTH_PASSWORD: ${SDM_AUTH_PASSWORD:-}
+      SDM_TRUSTED_PROXIES: ${SDM_TRUSTED_PROXIES:-}
     ports: ["${SDM_GATEWAY_PORT:-8080}:80"]
     depends_on: [api, titiler, pg_tileserv]
 

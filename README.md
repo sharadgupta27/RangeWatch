@@ -42,6 +42,8 @@ cp .env.example .env            # optional: add GBIF credentials for DOI-backed 
 docker compose up -d --build
 # one-time global static layer (10′ ≈ 50 MB for a quick start; 2.5m recommended for production)
 docker compose run --rm api python -m src.features.bioclim_store build --version bioclim_v1 --resolution 10m
+# your own account with full rights: prints a one-time link to set the password
+docker compose exec api python -m src.api.accounts_cli create you@example.org --role curator
 ```
 
 | Service | URL |
@@ -54,13 +56,16 @@ Search a species → **Start analysis** → review and edit the proposed native 
 **Confirm & train**. Nothing is trained until you confirm the range. Progress and map layers
 update live.
 
-Settings live in `.env`; [.env.example](.env.example) describes each one. Two to know first:
+Settings live in `.env`; [.env.example](.env.example) describes each one. Three to know first:
 
 - **`SDM_GBIF_USER` / `PWD` / `EMAIL`** switch first-time ingestion to GBIF's DOI-backed
   downloads, the citable route. Without them the search API is used, capped at 100k records
   (`SDM_GBIF_SEARCH_MAX_RECORDS`), and the bulletin says so.
-- **`SDM_AUTH_USER` / `SDM_AUTH_PASSWORD`** require HTTP Basic auth for the dashboard, API and
-  tiles. Leave them empty for local use only.
+- **`SDM_SMTP_*`** let the server e-mail confirmation and password-reset links. Without them,
+  the administrator creates reset links on the command line.
+- **`SDM_APP_PUBLIC_URL`** is the address users open. Before others can reach the server, put the
+  gateway behind TLS and set this to the `https://` address. See
+  [Accounts, users and roles](docs/REFERENCE.md#accounts-users-and-roles).
 
 ## How it works
 

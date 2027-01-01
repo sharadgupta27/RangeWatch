@@ -129,87 +129,89 @@ export function AlertsCard({ taxonKey }: { taxonKey: number }) {
           <p className="text-muted-foreground">No alerts yet. They appear after a check for new records.</p>
         )}
 
-        <section className="space-y-2">
-          <h4 className="font-medium">Subscriptions</h4>
-          {subs.data?.length ? (
-            <ul className="space-y-1">
-              {subs.data.map((s) => (
-                <li key={s.subscription_id} className="flex items-center gap-2">
-                  <Badge variant="secondary">{s.channel}</Badge>
-                  <span className="font-mono">{s.target}</span>
-                  <span className="text-muted-foreground">{s.taxon_key ? 'this species' : 'all species'}</span>
-                  {run && (
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      className="ml-auto size-7"
-                      aria-label={`Remove subscription ${s.target}`}
-                      onClick={() => remove.mutate(s.subscription_id)}
-                    >
-                      <Trash2 />
-                    </Button>
-                  )}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="text-muted-foreground">Nobody is notified yet.</p>
-          )}
-          {run && (
-            <form
-              className="flex flex-wrap items-end gap-2"
-              onSubmit={(e) => {
-                e.preventDefault()
-                void form.handleSubmit()
-              }}
-            >
-              <form.Field name="channel">
-                {(field) => (
-                  <Select value={field.state.value} onValueChange={(v) => field.handleChange(v as 'webhook' | 'email')}>
-                    <SelectTrigger className="w-28" aria-label="Channel">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="webhook">Webhook</SelectItem>
-                      <SelectItem value="email">E-mail</SelectItem>
-                    </SelectContent>
-                  </Select>
-                )}
-              </form.Field>
-              <form.Field name="target">
-                {(field) => (
-                  <div className="min-w-64 flex-1 space-y-1">
-                    <Label htmlFor="sub-target" className="sr-only">
-                      Target
-                    </Label>
-                    <Input
-                      id="sub-target"
-                      value={field.state.value}
-                      onChange={(e) => field.handleChange(e.target.value)}
-                      placeholder="https://hooks.example.org/… or team@example.org"
-                      aria-invalid={field.state.meta.errors.length > 0}
-                    />
-                    {firstError(field.state.meta.errors) && (
-                      <p className="text-destructive">{firstError(field.state.meta.errors)}</p>
+        {run && (
+          <section className="space-y-2">
+            <h4 className="font-medium">Subscriptions</h4>
+            {subs.data?.length ? (
+              <ul className="space-y-1">
+                {subs.data.map((s) => (
+                  <li key={s.subscription_id} className="flex items-center gap-2">
+                    <Badge variant="secondary">{s.channel}</Badge>
+                    <span className="font-mono">{s.target}</span>
+                    <span className="text-muted-foreground">{s.taxon_key ? 'this species' : 'all species'}</span>
+                    {run && (
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        className="ml-auto size-7"
+                        aria-label={`Remove subscription ${s.target}`}
+                        onClick={() => remove.mutate(s.subscription_id)}
+                      >
+                        <Trash2 />
+                      </Button>
                     )}
-                  </div>
-                )}
-              </form.Field>
-              <form.Field name="allSpecies">
-                {(field) => (
-                  <label className="flex items-center gap-2">
-                    <Switch checked={field.state.value} onCheckedChange={field.handleChange} aria-label="All species" />
-                    all species
-                  </label>
-                )}
-              </form.Field>
-              <Button size="sm" type="submit" disabled={create.isPending}>
-                {create.isPending && <Loader2 className="animate-spin" />} Subscribe
-              </Button>
-            </form>
-          )}
-          {create.isError && <p className="text-destructive">{create.error.message}</p>}
-        </section>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-muted-foreground">Nobody is notified yet.</p>
+            )}
+            {run && (
+              <form
+                className="flex flex-wrap items-end gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  void form.handleSubmit()
+                }}
+              >
+                <form.Field name="channel">
+                  {(field) => (
+                    <Select value={field.state.value} onValueChange={(v) => field.handleChange(v as 'webhook' | 'email')}>
+                      <SelectTrigger className="w-28" aria-label="Channel">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="webhook">Webhook</SelectItem>
+                        <SelectItem value="email">E-mail</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  )}
+                </form.Field>
+                <form.Field name="target">
+                  {(field) => (
+                    <div className="min-w-64 flex-1 space-y-1">
+                      <Label htmlFor="sub-target" className="sr-only">
+                        Target
+                      </Label>
+                      <Input
+                        id="sub-target"
+                        value={field.state.value}
+                        onChange={(e) => field.handleChange(e.target.value)}
+                        placeholder="https://hooks.example.org/… or team@example.org"
+                        aria-invalid={field.state.meta.errors.length > 0}
+                      />
+                      {firstError(field.state.meta.errors) && (
+                        <p className="text-destructive">{firstError(field.state.meta.errors)}</p>
+                      )}
+                    </div>
+                  )}
+                </form.Field>
+                <form.Field name="allSpecies">
+                  {(field) => (
+                    <label className="flex items-center gap-2">
+                      <Switch checked={field.state.value} onCheckedChange={field.handleChange} aria-label="All species" />
+                      all species
+                    </label>
+                  )}
+                </form.Field>
+                <Button size="sm" type="submit" disabled={create.isPending}>
+                  {create.isPending && <Loader2 className="animate-spin" />} Subscribe
+                </Button>
+              </form>
+            )}
+            {create.isError && <p className="text-destructive">{create.error.message}</p>}
+          </section>
+        )}
       </CardContent>
     </Card>
   )

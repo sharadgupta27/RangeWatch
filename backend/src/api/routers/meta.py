@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from src.api.auth import CurrentUser
+from src.api.auth import CurrentUser, SignedIn, me_out
 from src.api.converters import climate_version_out
 from src.api.deps import settings_dep
 from src.api.schemas import BioclimInfo, ClimateVersionOut, Health, MeOut
@@ -23,7 +23,12 @@ def health(settings: Settings = Depends(settings_dep)) -> Health:
     )
 
 
-@router.get("/bioclim", response_model=BioclimInfo, operation_id="getBioclimInfo")
+@router.get(
+    "/bioclim",
+    response_model=BioclimInfo,
+    operation_id="getBioclimInfo",
+    dependencies=[SignedIn],
+)
 def bioclim(settings: Settings = Depends(settings_dep)) -> BioclimInfo:
     path = settings.bioclim_root / settings.bioclim_version / METADATA_FILENAME
     if not path.exists():
@@ -55,7 +60,10 @@ def bioclim(settings: Settings = Depends(settings_dep)) -> BioclimInfo:
 
 
 @router.get(
-    "/bioclim/versions", response_model=list[ClimateVersionOut], operation_id="listClimateVersions"
+    "/bioclim/versions",
+    response_model=list[ClimateVersionOut],
+    operation_id="listClimateVersions",
+    dependencies=[SignedIn],
 )
 def climate_versions(settings: Settings = Depends(settings_dep)) -> list[ClimateVersionOut]:
     """Installed climate data versions a species can be trained on (WorldClim, CHELSA, …),
@@ -67,9 +75,4 @@ def climate_versions(settings: Settings = Depends(settings_dep)) -> list[Climate
 def me(user: CurrentUser, settings: Settings = Depends(settings_dep)) -> MeOut:
     """The calling user and role, so the UI can offer only permitted actions (the API
     enforces them regardless)."""
-    return MeOut(
-        user=user.name,
-        role=user.role,
-        auth_mode=settings.auth_mode,
-        permissions={"view": True, "run": user.can("analyst"), "curate": user.can("curator")},
-    )
+    return me_out(user, settings)

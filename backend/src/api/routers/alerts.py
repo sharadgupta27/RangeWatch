@@ -58,6 +58,8 @@ def feed(
     "/alerts/subscriptions",
     response_model=list[AlertSubscriptionOut],
     operation_id="listAlertSubscriptions",
+    # Targets are other people's addresses and webhook URLs (which often embed a secret).
+    dependencies=[Analyst],
 )
 def list_subscriptions(repo: RepoDep, taxon_key: int | None = None) -> list[AlertSubscriptionOut]:
     """Subscriptions covering one species (its own + all-species), or all."""

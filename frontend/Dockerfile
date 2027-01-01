@@ -20,9 +20,10 @@ ENV SDM_UPSTREAM_API=api:8000 \
     SDM_UPSTREAM_TITILER=titiler:8000 \
     SDM_UPSTREAM_TILESERV=pg_tileserv:7800 \
     NGINX_ENVSUBST_FILTER=^SDM_UPSTREAM_
-COPY --chmod=755 docker/15-sdm-resolver.sh docker/20-sdm-auth.sh /docker-entrypoint.d/
+COPY docker/security-headers.conf /etc/nginx/sdm/security-headers.conf
+COPY --chmod=755 docker/15-sdm-resolver.sh docker/20-sdm-auth.sh docker/25-sdm-realip.sh /docker-entrypoint.d/
 # Guard against CRLF checkouts on Windows (a CR would break the shebang).
-RUN sed -i 's/\r$//' /docker-entrypoint.d/15-sdm-resolver.sh /docker-entrypoint.d/20-sdm-auth.sh
+RUN sed -i 's/\r$//' /docker-entrypoint.d/*-sdm-*.sh /etc/nginx/sdm/security-headers.conf
 COPY --from=build /app/dist /usr/share/nginx/html
 EXPOSE 80
 HEALTHCHECK --interval=30s --timeout=3s CMD wget -qO- http://127.0.0.1/healthz || exit 1

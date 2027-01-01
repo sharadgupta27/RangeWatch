@@ -24,7 +24,7 @@ every option, data layers, deployment and known limitations. Decisions are recor
   - [Expert review](#expert-review)
   - [Early-detection alerts](#early-detection-alerts)
   - [Downloads and standards](#downloads-and-standards)
-  - [Users and roles](#users-and-roles)
+  - [Accounts, users and roles](#accounts-users-and-roles)
   - [Bias benchmark](#bias-benchmark)
   - [Sampling effort](#sampling-effort)
   - [Storage growth](#storage-growth)
@@ -445,13 +445,55 @@ before) or likely **discovery** (first records there). The retrain decision is u
 layer, binary maps per threshold rule, scenarios), the records as GeoPackage, an ODMAP protocol
 (JSON / Markdown), a STAC 1.0 item, a citation bundle with the GBIF DOI, and a zip of everything.
 
-### Users and roles
+### Accounts, users and roles
 
-`SDM_AUTH_MODE=header` trusts an identity-aware proxy (oauth2-proxy,
-Pomerium, …) for the user and groups; groups map to roles via `SDM_AUTH_ROLE_GROUPS`. Viewers
-read; analysts run pipelines, uploads, projections, settings and subscriptions; curators also
-confirm native ranges and annotate records. The proxy must strip these headers from client
-requests. The default (`none`) is a single-user deployment.
+Viewers read; analysts run pipelines, uploads, projections, settings and subscriptions; curators
+also confirm native ranges and annotate records. `SDM_AUTH_MODE` decides who a user is:
+
+- `password` (default): accounts of this service, described below.
+- `header`: an identity-aware proxy (oauth2-proxy, Pomerium, …) supplies the user and groups;
+  groups map to roles via `SDM_AUTH_ROLE_GROUPS`. The proxy must strip these headers from client
+  requests.
+- `none`: no login, everyone is a curator. Only for a single user on their own machine.
+
+**Accounts.** Anyone who can reach the dashboard can register (`SDM_AUTH_REGISTRATION_ENABLED=false`
+closes this) and gets `SDM_AUTH_DEFAULT_ROLE` (viewer). Other roles are given on the server:
+
+```bash
+docker compose exec api python -m src.api.accounts_cli create you@example.org --role curator
+docker compose exec api python -m src.api.accounts_cli set-role someone@example.org analyst
+docker compose exec api python -m src.api.accounts_cli reset-link someone@example.org
+docker compose exec api python -m src.api.accounts_cli disable someone@example.org
+docker compose exec api python -m src.api.accounts_cli list
+```
+
+`create` and `reset-link` print a one-time link (24 h); send it over a private channel.
+
+**E-mail.** With `SDM_SMTP_*` set, new accounts must confirm their address (link plus the chosen
+password) and *Forgot your password?* e-mails a reset link. STARTTLS is used and the mail
+server's certificate is verified, for alert e-mails too. Without SMTP, addresses are not
+confirmed: accounts work immediately, registration reveals whether an address is taken, and reset
+links come from `accounts_cli`. `set-role` therefore refuses unconfirmed accounts unless you add
+`--allow-unverified`.
+
+**How it is protected**
+
+| Concern | Measure |
+| --- | --- |
+| Passwords | argon2id; at least 12 characters, predictable ones refused |
+| Sessions | random id in an `HttpOnly`, `SameSite=Lax` cookie (`Secure` and `__Host-` on https), stored as SHA-256; ends after 24 h idle or 7 days, on sign-out, and on any password change |
+| Reset links | random, stored as SHA-256, single use, 30 minutes; the token is in the URL fragment, so it does not reach access logs |
+| Guessing | per 15 min: 10 sign-ins per account and address, 100 per address; per hour: 100 per account. Shared by all API replicas |
+| Finding out who has an account | same replies and same hashing work for known and unknown addresses (needs SMTP) |
+| Cross-site requests | `Origin` / `Sec-Fetch-Site` check on every state-changing request |
+| Coverage | every API route except `/health` and the sign-in endpoints needs a session; the gateway checks it for raster and vector tiles too |
+
+**Before exposing the server:** terminate TLS in front of the gateway, set `SDM_APP_PUBLIC_URL` to
+the `https://` address, and list the TLS proxy in `SDM_TRUSTED_PROXIES` so that rate limits see
+the real client. The ports bound to `127.0.0.1` (API, tile servers, MLflow, Prefect, Postgres)
+are not behind the login and must stay private. The alert RSS feed also needs a session, so
+external feed readers cannot poll it; use webhook or e-mail subscriptions. Users' e-mail addresses
+are shown as the author of their annotations and species lists.
 
 ### Bias benchmark
 
@@ -769,8 +811,8 @@ them it uses the capped search API. The retrain decision still only counts recor
 The `frontend` Nginx container is the **single public entry point** (`SDM_GATEWAY_PORT`,
 default 8080). It serves the SPA and proxies the API (`/api/…`), the raster tiles
 (`/tiles/raster/…`, titiler) and the vector tiles (`/tiles/vector/…`, pg_tileserv) on the same
-origin; every other service binds to `127.0.0.1` only. With HTTP Basic auth on, the browser
-therefore reuses the credentials for tile requests. Upstreams are re-resolved per request (the
+origin; every other service binds to `127.0.0.1` only. The browser therefore sends the session
+cookie with tile requests, and the gateway checks it with the API (`auth_request`). Upstreams are re-resolved per request (the
 container's own nameserver, or `SDM_DNS_RESOLVER`), so recreating `api`, `titiler` or
 `pg_tileserv` never needs a gateway restart; on Kubernetes the upstreams are therefore FQDNs.
 
@@ -846,8 +888,8 @@ kubectl -n sdm port-forward svc/gateway 8088:80
 
 ## Known limitations / next steps
 
-- Roles rely on a trusted identity-aware proxy (`SDM_AUTH_MODE=header`); the API has no
-  login of its own.
+- Accounts have no second factor, and roles are managed on the command line, not in the
+  dashboard. For single sign-on or 2FA use an identity-aware proxy (`SDM_AUTH_MODE=header`).
 - Without GBIF credentials, species above `SDM_GBIF_SEARCH_MAX_RECORDS` are sampled
   proportionally per spatial slice — geographically balanced, but not the complete, DOI-citable
   dataset.

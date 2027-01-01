@@ -124,6 +124,7 @@ def settings(tmp_path: Path, data_root: Path) -> Settings:
     return Settings(
         _env_file=None,
         crosscheck_bioclim_version=None,
+        auth_mode="none",  # the default is "password"; see test_accounts.py
         database_url="sqlite://",  # unused: tests use the in-memory repository
         data_root=data_root,
         artifact_root=tmp_path / "artifacts",

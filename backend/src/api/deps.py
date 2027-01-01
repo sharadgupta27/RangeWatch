@@ -6,6 +6,7 @@ from functools import lru_cache
 from typing import Any, Protocol
 
 from src.config import Settings, get_settings
+from src.persistence.account_store import AccountStore
 from src.persistence.artifact_store import ArtifactStore
 from src.persistence.repository import Repository
 
@@ -135,6 +136,11 @@ def repository_dep() -> Repository:
     from src.persistence.postgres_repository import PostgresRepository
 
     return PostgresRepository.from_url(get_settings().database_url)
+
+
+@lru_cache
+def accounts_dep() -> AccountStore:
+    return AccountStore.from_url(get_settings().database_url)
 
 
 @lru_cache

@@ -57,7 +57,9 @@ def test_header_auth_maps_groups_to_roles_and_enforces_them(trained):  # noqa: F
     analyst = as_role("staff,rangewatch-analysts")
     assert c.post(f"/species/{TAXON_KEY}/runs", headers=analyst).status_code == 202
     # confirming a native range is a curator's review step
-    nr = c.get(f"/species/{TAXON_KEY}/native-range").json()
+    url = f"/species/{TAXON_KEY}/native-range"
+    assert c.get(url).status_code == 401  # reading needs a signed-in user too
+    nr = c.get(url, headers=analyst).json()
     body = {"geometry": nr["geometry"], "confirm": True}
     r = c.put(f"/species/{TAXON_KEY}/native-range", json=body, headers=analyst)
     assert r.status_code == 403 and "curator" in r.json()["detail"]

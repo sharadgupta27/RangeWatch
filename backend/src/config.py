@@ -185,11 +185,12 @@ class Settings(BaseSettings):
     smtp_starttls: bool = True
 
     # --- users and roles (U14) ---
-    # "none": single-user deployment, every request acts as a curator (local development).
+    # "password": accounts of this service (sign-up, sign-in and reset pages; default).
+    # "none": no login, every request acts as a curator (single user on their own machine).
     # "header": an identity-aware proxy (oauth2-proxy, Pomerium, …) in front of the API
     # authenticates users and sets the headers below; the API must only be reachable through
     # it, and the proxy must strip these headers from client requests.
-    auth_mode: Literal["none", "header"] = "none"
+    auth_mode: Literal["none", "header", "password"] = "password"
     auth_user_header: str = "X-Auth-Request-User"
     auth_groups_header: str = "X-Auth-Request-Groups"
     # Identity-provider group → role (viewer < analyst < curator).
@@ -199,7 +200,16 @@ class Settings(BaseSettings):
             "rangewatch-analysts": "analyst",
         }
     )
+    # Role of new accounts, and of proxy users without a mapped group.
     auth_default_role: Literal["viewer", "analyst", "curator"] = "viewer"
+    # Address users open the dashboard at. Account e-mails link to it, and an https address
+    # makes the session cookie Secure.
+    app_public_url: str = "http://localhost:8080"
+    auth_registration_enabled: bool = True
+    # A session ends after this long without use, and at the latest after auth_session_hours.
+    auth_session_idle_hours: int = Field(default=24, ge=1)
+    auth_session_hours: int = Field(default=7 * 24, ge=1)
+    auth_reset_token_minutes: int = Field(default=30, ge=5)
 
     # --- storage growth: species without a user request for this long get their feature
     # table archived (zstd-recompressed); 0 disables. ---

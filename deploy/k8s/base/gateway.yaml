@@ -37,6 +37,8 @@ spec:
             - name: SDM_AUTH_PASSWORD
               valueFrom:
                 secretKeyRef: { name: sdm-secrets, key: SDM_AUTH_PASSWORD, optional: true }
+            # The Ingress controller's pod network: narrow to your cluster's CIDR.
+            - { name: SDM_TRUSTED_PROXIES, value: "10.0.0.0/8 172.16.0.0/12 192.168.0.0/16" }
           ports:
             - containerPort: 80
           readinessProbe:

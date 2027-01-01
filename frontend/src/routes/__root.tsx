@@ -1,10 +1,11 @@
 import type { QueryClient } from '@tanstack/react-query'
-import { createRootRouteWithContext, Link, Outlet, useRouterState } from '@tanstack/react-router'
-import { Moon, RefreshCw, Sun } from 'lucide-react'
+import { createRootRouteWithContext, Link, Outlet, redirect, useRouterState } from '@tanstack/react-router'
+import { LogOut, Moon, RefreshCw, Sun, User } from 'lucide-react'
 import { z } from 'zod'
 
 import { useAppUpdateAvailable } from '@/api/appVersion'
-import { useBioclim } from '@/api/queries'
+import { isPublicPath, isUnauthenticated, meOptions, useLogout } from '@/api/auth'
+import { useBioclim, useMe } from '@/api/queries'
 import { SpeciesSearch } from '@/components/species/SpeciesSearch'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -16,6 +17,19 @@ const rootSearchSchema = z.object({ q: z.string().max(100).optional().catch(unde
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
   validateSearch: (search) => rootSearchSchema.parse(search),
+  // Every page needs a session except the sign-in pages. This only decides what to show; the
+  // API and the tile gateway check the session on every request.
+  beforeLoad: async ({ context, location }) => {
+    if (isPublicPath(location.pathname)) return
+    try {
+      await context.queryClient.ensureQueryData(meOptions())
+    } catch (error) {
+      if (isUnauthenticated(error)) {
+        throw redirect({ to: '/login', search: { redirect: location.href } })
+      }
+      // API unreachable: let the page show its own error.
+    }
+  },
   component: RootLayout,
   notFoundComponent: () => (
     <div className="mx-auto max-w-md py-24 text-center">
@@ -38,6 +52,48 @@ function Logo() {
 }
 
 function RootLayout() {
+  const signingIn = useRouterState({ select: (s) => isPublicPath(s.location.pathname) })
+  return signingIn ? <SignInLayout /> : <DashboardLayout />
+}
+
+function SignInLayout() {
+  return (
+    <main className="mx-auto flex min-h-full max-w-sm flex-col gap-6 px-4 py-16">
+      <div className="flex items-center justify-center gap-2.5">
+        <Logo />
+        <span className="text-sm font-semibold tracking-tight">RangeWatch</span>
+      </div>
+      <Outlet />
+    </main>
+  )
+}
+
+function UserMenu() {
+  const { data: me } = useMe()
+  const logout = useLogout()
+  if (me?.auth_mode !== 'password') return null
+  return (
+    <>
+      <Button asChild variant="ghost" size="sm" title={`${me.user} (${me.role})`}>
+        <Link to="/account" aria-label="Your account">
+          <User /> <span className="hidden max-w-40 truncate lg:inline">{me.user}</span>
+        </Link>
+      </Button>
+      <Button
+        variant="ghost"
+        size="icon"
+        aria-label="Sign out"
+        title="Sign out"
+        disabled={logout.isPending}
+        onClick={() => logout.mutate()}
+      >
+        <LogOut />
+      </Button>
+    </>
+  )
+}
+
+function DashboardLayout() {
   const [theme, setTheme] = useTheme()
   const bioclim = useBioclim()
   const updateAvailable = useAppUpdateAvailable()
@@ -99,6 +155,7 @@ function RootLayout() {
               >
                 {theme === 'dark' ? <Sun /> : <Moon />}
               </Button>
+              <UserMenu />
             </div>
           </div>
         </header>

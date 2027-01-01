@@ -344,6 +344,7 @@ def get_native_range(taxon_key: int, repo: RepoDep) -> NativeRangeOut:
     "/{taxon_key}/native-range",
     response_model=NativeRangeUpdateResult,
     operation_id="updateNativeRange",
+    dependencies=[Analyst],
 )
 def put_native_range(
     taxon_key: int, body: NativeRangeUpdate, repo: RepoDep, queue: QueueDep, user: CurrentUser

@@ -253,6 +253,42 @@ ALTER TABLE jobs ADD CONSTRAINT jobs_status_check
     CHECK (status IN ('queued', 'running', 'succeeded', 'failed', 'cancelled'));
 
 -- ---------------------------------------------------------------------------
+-- Accounts (SDM_AUTH_MODE=password; queries in src/persistence/account_store.py).
+-- Passwords are argon2id hashes; session ids and e-mailed tokens are stored as SHA-256 only.
+-- No geometry columns, so pg_tileserv never publishes these tables.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS users (
+    user_id            uuid PRIMARY KEY,
+    email              text NOT NULL UNIQUE CHECK (email = lower(email)),
+    password_hash      text NOT NULL,
+    role               text NOT NULL CHECK (role IN ('viewer', 'analyst', 'curator')),
+    disabled           boolean NOT NULL DEFAULT false,
+    email_verified_ts  timestamptz,
+    created_ts         timestamptz NOT NULL DEFAULT now(),
+    updated_ts         timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS user_sessions (
+    token_hash    text PRIMARY KEY,
+    user_id       uuid NOT NULL REFERENCES users (user_id) ON DELETE CASCADE,
+    created_ts    timestamptz NOT NULL,
+    last_seen_ts  timestamptz NOT NULL,
+    expires_ts    timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS user_sessions_user ON user_sessions (user_id);
+CREATE TABLE IF NOT EXISTS user_tokens (
+    token_hash  text PRIMARY KEY,
+    user_id     uuid NOT NULL REFERENCES users (user_id) ON DELETE CASCADE,
+    purpose     text NOT NULL CHECK (purpose IN ('verify_email', 'reset_password')),
+    expires_ts  timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS user_tokens_user ON user_tokens (user_id);
+CREATE TABLE IF NOT EXISTS auth_rate_limits (
+    bucket         text PRIMARY KEY,
+    hits           integer NOT NULL,
+    expires_epoch  bigint NOT NULL
+);
+
+-- ---------------------------------------------------------------------------
 -- pg_tileserv function layer: occurrence vector tiles.
 --   /public.occurrence_tiles/{z}/{x}/{y}.pbf?taxon_key=...&max_year=...
 -- At low zoom points are aggregated server-side onto a screen-space grid (count +

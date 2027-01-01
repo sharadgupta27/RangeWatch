@@ -14,6 +14,7 @@ import {
 } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 
+import { meOptions } from './auth'
 import { absoluteApiUrl, api, unwrap } from './client'
 import type { paths } from './schema'
 import type {
@@ -56,7 +57,6 @@ export const qk = {
   alerts: (k: number) => ['species', k, 'alerts'] as const,
   subscriptions: (k: number) => ['alerts', 'subscriptions', k] as const,
   exports: (k: number, v: number) => ['species', k, 'models', v, 'exports'] as const,
-  me: () => ['me'] as const,
   benchmark: () => ['validation', 'benchmark'] as const,
   backtest: () => ['validation', 'backtest'] as const,
   lists: () => ['lists'] as const,
@@ -543,11 +543,7 @@ export function useEvaluateDatasets(taxonKey: number) {
 
 // ------------------------------------------------------------ users (U14)
 export function useMe() {
-  return useQuery({
-    queryKey: qk.me(),
-    queryFn: async () => unwrap(await api.GET('/me')),
-    staleTime: 5 * 60_000,
-  })
+  return useQuery(meOptions())
 }
 
 /** What the current user may do; the API enforces the same rules regardless. */
@@ -697,7 +693,9 @@ export function alertFeedUrl(taxonKey?: number): string {
 }
 
 export function useAlertSubscriptions(taxonKey: number) {
+  const { run } = usePermissions()
   return useQuery({
+    enabled: run, // subscriptions hold other people's addresses: analysts only
     queryKey: qk.subscriptions(taxonKey),
     queryFn: async () =>
       unwrap(

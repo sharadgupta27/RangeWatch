@@ -3,8 +3,10 @@
 # (Compose service names by default; Kubernetes overrides them with FQDNs). Upstreams go
 # through variables + `resolver` (resolver.conf, 15-sdm-resolver.sh) so a recreated backend
 # container's new IP is picked up without restarting the gateway.
-# Everything is same-origin, so optional Basic auth (auth.conf, generated at container start
-# from SDM_AUTH_USER / SDM_AUTH_PASSWORD) also covers tile requests made by deck.gl.
+# Everything is same-origin, so the session cookie (SDM_AUTH_MODE=password) and the optional
+# extra Basic auth (auth.conf, generated at container start from SDM_AUTH_USER /
+# SDM_AUTH_PASSWORD) also cover tile requests made by deck.gl. The tile servers have no login of
+# their own: the gateway asks the API (/auth/check) before every tile request.
 server {
     listen 80;
     server_name _;
@@ -12,6 +14,8 @@ server {
 
     include /etc/nginx/sdm/auth.conf;
     include /etc/nginx/sdm/resolver.conf;
+    include /etc/nginx/sdm/realip.conf;
+    include /etc/nginx/sdm/security-headers.conf;
 
     gzip on;
     gzip_types text/css application/javascript application/json image/svg+xml
@@ -19,8 +23,11 @@ server {
 
     client_max_body_size 2m;
     proxy_http_version 1.1;
-    proxy_set_header Host $host;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    # $http_host keeps the port, which the API compares with the Origin header.
+    proxy_set_header Host $http_host;
+    # Overwritten, not appended: a client-supplied value would defeat the sign-in rate limits.
+    # Behind another proxy, SDM_TRUSTED_PROXIES makes $remote_addr the real client.
+    proxy_set_header X-Forwarded-For $remote_addr;
     proxy_set_header X-Forwarded-Proto $scheme;
 
     location = /healthz {
@@ -49,17 +56,34 @@ server {
         gzip off;
     }
 
+    # Is the caller signed in? 204 or 401 (any caller passes with SDM_AUTH_MODE=none).
+    location = /_session {
+        internal;
+        set $sdm_api ${SDM_UPSTREAM_API};
+        proxy_pass http://$sdm_api/auth/check;
+        proxy_method GET;
+        proxy_pass_request_body off;
+        # Setting one header drops the inherited ones.
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header Content-Length "";
+    }
+
     # titiler: suitability / MESS / zones COG tiles.
     location /tiles/raster/ {
+        auth_request /_session;
+        include /etc/nginx/sdm/security-headers.conf;
         set $sdm_titiler ${SDM_UPSTREAM_TITILER};
         rewrite ^/tiles/raster/(.*)$ /$1 break;
         proxy_pass http://$sdm_titiler;
         proxy_read_timeout 60s;
-        add_header Cache-Control "public, max-age=3600";
+        add_header Cache-Control "private, max-age=3600";
     }
 
     # pg_tileserv: occurrence + native-range vector tiles (change after every ingest).
     location /tiles/vector/ {
+        auth_request /_session;
+        include /etc/nginx/sdm/security-headers.conf;
         set $sdm_tileserv ${SDM_UPSTREAM_TILESERV};
         rewrite ^/tiles/vector/(.*)$ /$1 break;
         proxy_pass http://$sdm_tileserv;
@@ -69,12 +93,14 @@ server {
 
     # Hashed assets are immutable.
     location /assets/ {
+        include /etc/nginx/sdm/security-headers.conf;
         add_header Cache-Control "public, max-age=31536000, immutable";
         try_files $uri =404;
     }
 
     # SPA fallback for client-side (TanStack Router) routes; index + version.json never cached.
     location / {
+        include /etc/nginx/sdm/security-headers.conf;
         add_header Cache-Control "no-cache";
         try_files $uri /index.html;
     }
